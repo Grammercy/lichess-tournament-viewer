@@ -1,0 +1,112 @@
+namespace viewer
+
+@derive(std.Json)
+struct Link {
+    hostname: str
+    protocol: str
+    pathname: str
+}
+
+@derive(std.Json)
+struct TournamentLink {
+    id: str = ""
+    kind: str = ""
+    error: str = ""
+}
+
+fn parse_link(url: Link) -> TournamentLink {
+    if (url.hostname != "lichess.org" && url.hostname != "www.lichess.org") ||
+       (url.protocol != "http:" && url.protocol != "https:") {
+        return TournamentLink { error: "Enter a link from lichess.org." }
+    }
+    let parts = url.pathname.split("/")
+    if (parts.len() == 3 || (parts.len() == 4 && parts[3].is_empty())) && parts[0].is_empty() &&
+       (parts[1] == "tournament" || parts[1] == "swiss") && lichess_id(std.bytes.of_str(parts[2])) {
+        return TournamentLink { id: parts[2].clone(), kind: parts[1].clone() }
+    }
+    TournamentLink { error: "Enter an Arena or Swiss tournament link." }
+}
+
+@export("viewer_link")
+pub fn tournament_link(input: [u8], mut output: [u8]) -> u32 {
+    let url = try { std.json.decode<Link>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(parse_link(url)))
+}
+
+@export("viewer_swiss_retry")
+pub fn swiss_retry(aborted: i32, status: i32, swiss: i32, missing: i32) -> i32 {
+    if aborted == 0 && status == 404 && swiss == 0 && missing != 0 { 1 } else { 0 }
+}
+
+@export("viewer_known_game")
+pub fn known_game(arena: i32, boundary: f64, created: f64, known: i32) -> i32 {
+    if arena != 0 && boundary != 0.0 && created < boundary && known != 0 { 1 } else { 0 }
+}
+
+@export("viewer_clock_sample")
+pub fn clock_sample(initial: f64, latest: f64, previous: f64, count: i32, offset: i32, black: i32) -> f64 {
+    if count == 0 { return initial }
+    if (count - 1 + offset) % 2 == black { return latest / 100.0 }
+    if count < 2 { initial } else { previous / 100.0 }
+}
+
+@export("viewer_game_history")
+pub fn game_history(export_playing: i32, has_moves: i32, playing: i32, incomplete: i32, live: i32, was_playing: i32) -> i32 {
+    if export_playing == 0 && has_moves != 0 { return -1 }
+    if playing == 0 && (incomplete != 0 || live != 0 || was_playing != 0) { return 1 }
+    0
+}
+
+@export("viewer_api_error")
+pub fn api_error(status: i32, mut output: [u8]) -> u32 {
+    let message = match status {
+        429 => "Lichess rate limit. Updates will retry shortly.",
+        404 => "Tournament not found. Check the link or ID.",
+        _ => "Could not load Lichess data ($status). Try again."
+    }
+    write_text(mut output, message)
+}
+
+@export("viewer_retry_seconds")
+pub fn retry_seconds(delay: f64) -> f64 {
+    if delay.is_finite() && delay > 60.0 { delay } else { 60.0 }
+}
+
+@export("viewer_export_limit")
+pub fn export_limit() -> i32 { 300 }
+
+@export("viewer_game_state")
+pub fn game_state(status: [u8]) -> i32 {
+    match std.text.from_utf8_lossy(status) {
+        "started" | "created" => 1,
+        "aborted" | "noStart" => 2,
+        _ => 0
+    }
+}
+
+@export("viewer_merge")
+pub fn merge_action(known: i32, was_playing: i32, playing: i32, moves: i32) -> i32 {
+    if known != 0 && was_playing == 0 && playing != 0 { return 1 }
+    if playing == 0 && moves != 0 { return -1 }
+    0
+}
+
+@export("viewer_turn")
+pub fn next_turn(ply: i32, black_start: i32) -> i32 {
+    (ply + black_start) % 2
+}
+
+@export("viewer_pgn")
+pub fn pgn_error(result: [u8], players: i32, oversized: i32, mut output: [u8]) -> u32 {
+    let error = if oversized != 0 { "A tournament game is too large to import." }
+        else if players == 0 { "Lichess returned an invalid game export. Try again." }
+        else {
+            match std.text.from_utf8_lossy(result) {
+                "1-0" | "0-1" | "1/2-1/2" => "",
+                "*" => "Some games are still finishing on Lichess. Wait a moment, then retry.",
+                _ => "Lichess returned an invalid game export. Try again."
+            }
+        }
+    write_text(mut output, std.json.encode(error))
+}

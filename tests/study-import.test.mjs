@@ -1,3 +1,4 @@
+import { core, query } from '../src/blood.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -24,7 +25,7 @@ function harness(){
   const context=vm.createContext({
     document:{getElementById:$,createElement:element},window:{addEventListener(){}},
     location:{href:'https://viewer.example/?code=test',pathname:'/',assign:url=>redirects.push(url)},history:{replaceState(){}},
-    URL,AbortController,setTimeout,clearTimeout,isTournamentFinished,StudyImportJob,studyChapterLimit,
+    core,query,URL,AbortController,setTimeout,clearTimeout,isTournamentFinished,StudyImportJob,studyChapterLimit,
     startStudyAuthorization:async intent=>{authorizations.push(intent);return 'https://lichess.org/oauth';},
     completeStudyAuthorization:async(url,{onIntent})=>{onIntent({tournament});return {token:'test-token'};},
   });

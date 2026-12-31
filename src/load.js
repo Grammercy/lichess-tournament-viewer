@@ -1,10 +1,11 @@
+import {core} from './blood.js';
 import { tournamentDetails, tournamentRankings, discoverTournamentGames } from './api.js';
 
 export async function loadTournamentData(tournament,signal,callbacks){
   try {
     return await loadAttempt(tournament,signal,callbacks);
   } catch(error) {
-    if(signal.aborted||error.status!==404||tournament.type==='swiss'||!error.detailsNotFound)throw error;
+    if(!core.viewer_swiss_retry(signal.aborted,error.status,tournament.type==='swiss',error.detailsNotFound))throw error;
     return loadAttempt({...tournament,type:'swiss'},signal,callbacks);
   }
 }

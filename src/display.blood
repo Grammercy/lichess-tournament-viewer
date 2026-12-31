@@ -37,31 +37,113 @@ pub fn piece_asset(input: [u8], mut output: [u8]) -> u32 {
     write_text(mut output, piece_url(piece))
 }
 
-@derive(std.Json, Copy)
-struct Display {
-    opacity: f64
-    roundness: f64
-    boardOpacity: f64
-    brightness: f64
-    contrast: f64
-    hue: f64
+@derive(std.Json)
+struct Preferences {
+    mode: str = "dark"
+    picture: bool = false
+    image: str = ""
+    opacity: f64 = 100.0
+    roundness: f64 = 3.0
+    dimension: str = "2d"
+    board2d: str = "brown"
+    board3d: str = "Woodi"
+    piece2d: str = "cburnett"
+    piece3d: str = "Basic"
+    boardOpacity: f64 = 100.0
+    brightness: f64 = 100.0
+    contrast: f64 = 100.0
+    hue: f64 = 0.0
+    customColors: bool = false
+    lightSquare: str = "#f0d9b5"
+    darkSquare: str = "#b58863"
+    coordinates: bool = true
+    highlights: bool = true
+    density: str = "compact"
+}
+
+@derive(std.Json)
+struct Choices {
+    prefs: Preferences
+    boards2d: Vec<str>
+    boards3d: Vec<str>
+    pieces2d: Vec<str>
+    pieces3d: Vec<str>
 }
 
 fn slider(value: f64, low: f64, high: f64) -> f64 {
     (std.num.clamp(value, low, high) + 0.5).floor()
 }
 
+fn color_valid(value: str) -> bool {
+    if value.len() != 7 || !value.starts_with("#") { return false }
+    for i in 1u64..7 {
+        let c = value.byte(i)
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)) { return false }
+    }
+    true
+}
+
+@export("viewer_defaults")
+pub fn preferences(mut output: [u8]) -> u32 {
+    write_text(mut output, std.json.encode(Preferences {}))
+}
+
 @export("viewer_display")
 pub fn normalize(input: [u8], mut output: [u8]) -> u32 {
-    let prefs = try { std.json.decode<Display>(std.text.from_utf8_lossy(input))? }
+    let choices = try { std.json.decode<Choices>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return write_text(mut output, std.json.encode(Preferences {})) } }
+    let p = choices.prefs.clone()
+    let defaults = Preferences {}
+    if p.mode != "light" && p.mode != "system" { p.mode = defaults.mode.clone() }
+    if p.dimension != "3d" { p.dimension = defaults.dimension.clone() }
+    if p.density != "comfortable" { p.density = defaults.density.clone() }
+    if !choices.boards2d.contains(p.board2d) { p.board2d = defaults.board2d.clone() }
+    if !choices.boards3d.contains(p.board3d) { p.board3d = defaults.board3d.clone() }
+    if !choices.pieces2d.contains(p.piece2d) { p.piece2d = defaults.piece2d.clone() }
+    if !choices.pieces3d.contains(p.piece3d) { p.piece3d = defaults.piece3d.clone() }
+    if !color_valid(p.lightSquare) { p.lightSquare = defaults.lightSquare.clone() }
+    if !color_valid(p.darkSquare) { p.darkSquare = defaults.darkSquare.clone() }
+    p.opacity = slider(p.opacity, 5.0, 100.0)
+    p.roundness = slider(p.roundness, 0.0, 15.0)
+    p.boardOpacity = slider(p.boardOpacity, 0.0, 100.0)
+    p.brightness = slider(p.brightness, 20.0, 140.0)
+    p.contrast = slider(p.contrast, 40.0, 200.0)
+    p.hue = slider(p.hue, 0.0, 360.0)
+    write_text(mut output, std.json.encode(p))
+}
+
+@derive(std.Json)
+struct Swatch {
+    name: str
+    id: str
+    url: str
+}
+
+@derive(std.Json)
+struct Catalog {
+    boards: Vec<Swatch>
+    pieces: Vec<Swatch>
+}
+
+@derive(std.Json)
+struct OptionsHtml {
+    boards: str
+    pieces: str
+}
+
+@export("viewer_catalog")
+pub fn catalog(input: [u8], mut output: [u8]) -> u32 {
+    let items = try { std.json.decode<Catalog>(std.text.from_utf8_lossy(input))? }
         catch { std.json.Bad { .. } => { return 0 } }
-    let result = Display {
-        opacity: slider(prefs.opacity, 5.0, 100.0),
-        roundness: slider(prefs.roundness, 0.0, 15.0),
-        boardOpacity: slider(prefs.boardOpacity, 0.0, 100.0),
-        brightness: slider(prefs.brightness, 20.0, 140.0),
-        contrast: slider(prefs.contrast, 40.0, 200.0),
-        hue: slider(prefs.hue, 0.0, 360.0)
+    let boards = ""
+    let pieces = ""
+    for item in items.boards {
+        boards.push("<button class=\"catalog-option board-option\" type=\"button\" role=\"radio\" aria-checked=\"false\" data-board-theme=\"${item.id}\">")
+        boards.push("<span class=\"board-swatch\" style=\"background-image:url('${item.url}')\" aria-hidden=\"true\"></span><span>${escape(item.name)}</span></button>")
     }
-    write_text(mut output, std.json.encode(result))
+    for item in items.pieces {
+        pieces.push("<button class=\"catalog-option piece-option\" type=\"button\" role=\"radio\" aria-checked=\"false\" data-piece-set=\"${item.id}\">")
+        pieces.push("<img src=\"${item.url}\" alt=\"\" loading=\"lazy\" width=\"48\" height=\"48\"><span>${escape(item.name)}</span></button>")
+    }
+    write_text(mut output, std.json.encode(OptionsHtml { boards: move boards, pieces: move pieces }))
 }

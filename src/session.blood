@@ -1,0 +1,226 @@
+namespace viewer
+
+const POLL_MS: f64 = 30000.0
+const DISCOVERY_GAP: f64 = 5000.0
+
+@derive(std.Json, Copy)
+struct Session {
+    loading: bool = false
+    pendingLoad: bool = false
+    busy: bool = false
+    completeExport: bool = true
+    discoveryRequested: bool = false
+    refreshActiveGames: bool = false
+    retryAt: f64 = 0.0
+    lastDiscovery: f64 = 0.0
+    lastInfoUpdate: f64 = 0.0
+    lastActiveRefresh: f64 = 0.0
+    newestCreatedAt: f64 = 0.0
+}
+
+@derive(std.Json, Copy)
+struct Cycle {
+    requested: bool = false
+    force: bool = false
+    early: bool = false
+    recheck: bool = false
+    finished: bool = false
+}
+
+@derive(std.Json)
+struct Event {
+    kind: str
+    session: Session
+    cycle: Cycle
+    now: f64
+    watching: bool
+    arena: bool
+    changed: bool
+    empty: bool
+    finished: bool
+    playing: bool
+    history: bool
+    retry: f64
+}
+
+@derive(std.Json)
+struct Step {
+    session: Session
+    cycle: Cycle
+    action: str = "idle"
+    delay: f64 = -1.0
+}
+
+fn discovery_delay(s: Session, now: f64) -> f64 {
+    let gap = DISCOVERY_GAP - (now - s.lastDiscovery)
+    std.num.max(0.0, std.num.max(gap, s.retryAt - now + 1000.0))
+}
+
+fn can_discover(e: Event, cycle: Cycle) -> bool {
+    if cycle.requested || e.empty { return true }
+    let elapsed = e.now - e.session.lastDiscovery
+    !cycle.finished && elapsed >= POLL_MS && (e.arena || e.changed || elapsed >= 120000.0)
+}
+
+fn advance_session(e: Event) -> Step {
+    let s = e.session
+    let cycle = e.cycle
+    let step = Step { session: s, cycle: cycle }
+    let phase = e.kind.clone()
+    match phase {
+        "load" => {
+            s.busy = true
+            s.loading = true
+            s.pendingLoad = true
+        },
+        "confirmed" => {
+            s = Session { busy: true, loading: true, completeExport: false, lastInfoUpdate: e.now }
+        },
+        "exported" => {
+            s.loading = false
+            s.completeExport = true
+            s.lastDiscovery = e.now
+            s.lastActiveRefresh = e.now
+        },
+        "loaded" => { step.delay = if e.history { 1000.0 } else { POLL_MS } },
+        "pairing" => {
+            if e.watching && !s.pendingLoad {
+                s.discoveryRequested = true
+                step.delay = discovery_delay(s, e.now)
+            }
+        },
+        "resume" | "manual" | "reconnect" => {
+            s.refreshActiveGames = true
+            if phase != "reconnect" { s.discoveryRequested = true }
+            if phase == "manual" { s.lastDiscovery = 0.0 } else { step.delay = 0.0 }
+        },
+        "limited" => {
+            s.retryAt = std.num.max(s.retryAt, e.retry)
+            step.delay = s.retryAt - e.now + 1000.0
+        },
+        "poll" => {
+            if s.busy || !e.watching { return step }
+            if e.now < s.retryAt {
+                step.delay = s.retryAt - e.now + 1000.0
+                return step
+            }
+            cycle = Cycle {
+                force: s.refreshActiveGames, finished: e.finished,
+                requested: s.discoveryRequested && (s.refreshActiveGames || e.now - s.lastDiscovery >= DISCOVERY_GAP)
+            }
+            s.refreshActiveGames = false
+            if cycle.requested { s.discoveryRequested = false }
+            s.busy = true
+            cycle.early = s.completeExport && e.arena && can_discover(e, cycle)
+            if cycle.early { step.action = "discover" }
+            else { phase = "rankings" }
+        },
+        "discovered" => {
+            s.lastDiscovery = e.now
+            phase = if cycle.early { "rankings" } else { "games" }
+        },
+        "info" => { s.lastInfoUpdate = e.now },
+        "full" => {
+            s.loading = false
+            s.completeExport = true
+            s.lastDiscovery = e.now
+            phase = "pairings"
+        },
+        "refreshed" => {
+            if cycle.recheck { s.lastActiveRefresh = e.now }
+            if e.history { step.delay = 1000.0 }
+            else if !e.finished || e.playing { step.delay = std.num.max(0.0, POLL_MS - (e.now - s.lastInfoUpdate)) }
+        },
+        "failed" => {
+            s.loading = false
+            s.pendingLoad = false
+            s.refreshActiveGames = s.refreshActiveGames || cycle.force
+            s.discoveryRequested = s.discoveryRequested || cycle.requested
+            if e.retry > 0.0 {
+                s.retryAt = std.num.max(s.retryAt, e.now + std.num.max(60.0, e.retry) * 1000.0)
+                step.delay = s.retryAt - e.now + 1000.0
+            } else { step.delay = POLL_MS }
+        },
+        "release" | "cancel" => {
+            s.busy = false
+            if phase == "release" {
+                if s.refreshActiveGames { step.delay = 0.0 }
+                else if s.discoveryRequested && !s.pendingLoad { step.delay = discovery_delay(s, e.now) }
+            }
+        },
+        _ => {}
+    }
+    if phase == "rankings" {
+        if cycle.force || e.now - s.lastInfoUpdate >= POLL_MS || s.lastDiscovery == 0.0 || !s.completeExport {
+            step.action = "info"
+        } else { phase = "info" }
+    }
+    if phase == "info" {
+        if !s.completeExport {
+            s.loading = true
+            step.action = "full"
+        } else { phase = "pairings" }
+    }
+    if phase == "pairings" {
+        if !cycle.early && can_discover(e, cycle) { step.action = "discover" }
+        else { phase = "games" }
+    }
+    if phase == "games" {
+        cycle.recheck = cycle.force || e.now - s.lastActiveRefresh >= POLL_MS
+        step.action = "games"
+    }
+    step.session = s
+    step.cycle = cycle
+    step
+}
+
+@export("viewer_session")
+pub fn session_event(input: [u8], mut output: [u8]) -> u32 {
+    let event = try { std.json.decode<Event>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(advance_session(event)))
+}
+
+@export("viewer_initial")
+pub fn initial(mut output: [u8]) -> u32 {
+    write_text(mut output, std.json.encode(Step { session: Session {}, cycle: Cycle {} }))
+}
+
+test "early Arena discovery refreshes standings once before checking live games" {
+    let event = Event {
+        kind: "poll", session: Session {}, cycle: Cycle {}, now: 100000.0,
+        watching: true, arena: true, changed: false, empty: false,
+        finished: false, playing: true, history: false, retry: 0.0
+    }
+    let discovery = advance_session(event)
+    assert discovery.action == "discover"
+    event.session = discovery.session
+    event.cycle = discovery.cycle
+    event.kind = "discovered"
+    let rankings = advance_session(event)
+    assert rankings.action == "info"
+    event.session = rankings.session
+    event.kind = "info"
+    let games = advance_session(event)
+    assert games.action == "games"
+    assert games.cycle.recheck
+}
+
+test "a rate limit preserves a queued refresh without polling too soon" {
+    let event = Event {
+        kind: "failed", session: Session { busy: true }, cycle: Cycle { force: true, requested: true },
+        now: 100000.0, watching: true, arena: false, changed: false, empty: false,
+        finished: false, playing: true, history: false, retry: 10.0
+    }
+    let failed = advance_session(event)
+    assert failed.delay == 61000.0
+    assert failed.session.discoveryRequested
+    assert failed.session.refreshActiveGames
+    event.session = failed.session
+    event.session.busy = false
+    event.kind = "poll"
+    event.now = 110000.0
+    let waiting = advance_session(event)
+    assert waiting.action == "idle"
+    assert waiting.delay == 51000.0
+}

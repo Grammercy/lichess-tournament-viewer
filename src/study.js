@@ -1,4 +1,4 @@
-import { core, readText, validId } from './blood.js';
+import { core, query, readText, validId, withText } from './blood.js';
 import { PgnParser, makePgn } from 'chessops/pgn';
 import { tournamentPgn, ApiError } from './api.js';
 
@@ -25,7 +25,7 @@ async function studyRequest(path,token,body,signal){
     throw new StudyError('The connection was lost. Lichess may have received the last request. Check your studies before starting another import.',0,0,isStudyWrite);
   }
   if(response.status===429){
-    const retryAfter=Math.max(60,Number(response.headers.get('Retry-After'))||60);
+    const retryAfter=core.viewer_retry_seconds(Number(response.headers.get('Retry-After')));
     throw new StudyError(`Lichess rate limit. Wait ${retryAfter} seconds, then retry.`,429,retryAfter);
   }
   if(response.status===401||response.status===403)throw new StudyError('Lichess authorization expired or does not allow study imports. Sign in again.',response.status);
@@ -74,9 +74,10 @@ export async function completeStudyAuthorization(url,{storage=sessionStorage,onI
 export function splitTournamentPgn(pgn,expectedCount=0,gameIds=null){
   const games=[],remaining=gameIds===null?null:new Set(gameIds);let failure,count=0;
   const parser=new PgnParser((game,error)=>{
-    if(error){failure??=new StudyError('A tournament game is too large to import.');return;}
-    if(!game.headers.get('White')||!game.headers.get('Black')||!['1-0','0-1','1/2-1/2','*'].includes(game.headers.get('Result'))){failure??=new StudyError('Lichess returned an invalid game export. Try again.');return;}
-    if(game.headers.get('Result')==='*'){failure??=new StudyError('Some games are still finishing on Lichess. Wait a moment, then retry.');return;}
+    const players=Boolean(game?.headers.get('White')&&game.headers.get('Black'));
+    const message=withText(game?.headers.get('Result')??'',(ptr,len)=>
+      JSON.parse(readText((out,size)=>core.viewer_pgn(ptr,len,players,Boolean(error),out,size))));
+    if(message){failure??=new StudyError(message);return;}
     count++;
     const id=game.headers.get('Site')?.match(/^https?:\/\/lichess\.org\/([A-Za-z0-9]{8})(?:[A-Za-z0-9]{4})?(?:[/?#]|$)/)?.[1];
     if(!remaining||remaining.delete(id))games.push(makePgn(game));
@@ -102,35 +103,40 @@ export class StudyImportJob {
     catch(error){this.failure=error;throw error;}
   }
   async importGames(token,signal,onProgress){
-    if(this.name.length<2||this.name.length>100||!['public','unlisted','private'].includes(this.visibility))throw new StudyError('Enter a study name between 2 and 100 characters and choose its visibility.');
     const progress=phase=>onProgress({phase,total:this.games?.length??this.gameIds?.length??this.expectedCount,imported:this.imported,studies:this.studies});
-    if(!this.games){
-      progress('download');
-      this.games=splitTournamentPgn(await tournamentPgn(this.tournament,signal),this.expectedCount,this.gameIds);
-      const batches=JSON.parse(readText((ptr,len)=>core.viewer_studies(this.games.length,ptr,len)));
-      this.studies=batches.map(({suffix,total})=>({
-        id:null,name:this.name.slice(0,100-suffix.length)+suffix,imported:0,total,
-      }));
-    }
-    for(const [index,study] of this.studies.entries()){
+    let index=0;
+    for (;;) {
       signal.throwIfAborted();
-      if(study.imported===study.total)continue;
-      if(!study.id){
-        progress('create');
+      while(index<this.studies.length&&this.studies[index].imported===this.studies[index].total)index++;
+      const study=this.studies[index];
+      const action=query(core.viewer_import,{
+        nameLength:this.name.length,visibility:this.visibility,downloaded:Boolean(this.games),
+        index,total:study?.total??0,imported:study?.imported??0,
+        created:Boolean(study?.id),complete:index===this.studies.length,
+      });
+      if(action.error)throw new StudyError(action.error);
+      progress(action.phase);
+      if(action.phase==='complete')return this.studies;
+      if(action.phase==='download'){
+        this.games=splitTournamentPgn(await tournamentPgn(this.tournament,signal),this.expectedCount,this.gameIds);
+        const batches=JSON.parse(readText((ptr,len)=>core.viewer_studies(this.games.length,ptr,len)));
+        this.studies=batches.map(({suffix,total})=>({
+          id:null,name:this.name.slice(0,100-suffix.length)+suffix,imported:0,total,
+        }));
+        continue;
+      }
+      if(action.phase==='create'){
         const data=await studyRequest('/api/study',token,{name:study.name,visibility:this.visibility,computer:'everyone',explorer:'everyone',cloneable:'everyone',shareable:'everyone',chat:'everyone',sticky:'false'},signal);
         if(!validId(data.id??''))throw new StudyError('Lichess did not return a study link. Check your studies before starting another import.',0,0,true);
         study.id=data.id;
+        continue;
       }
-      progress('import');
-      const remaining=this.games.slice(index*studyChapterLimit+study.imported,index*studyChapterLimit+study.total);
-      const replacesEmptyFirstChapter=study.imported===0;
-      const data=await studyRequest(`/api/study/${study.id}/import-pgn`,token,{pgn:remaining.join('\n\n'),initial:String(replacesEmptyFirstChapter)},signal);
+      const remaining=this.games.slice(action.start,action.end);
+      const data=await studyRequest(`/api/study/${study.id}/import-pgn`,token,{pgn:remaining.join('\n\n'),initial:String(action.initial)},signal);
       if(!Array.isArray(data.chapters)||data.chapters.length>remaining.length)throw new StudyError('Could not confirm how many games Lichess imported. Check the study before starting another import.',0,0,true);
       study.imported+=data.chapters.length;
       progress('import');
       if(data.error||data.chapters.length!==remaining.length)throw new StudyError(typeof data.error==='string'?data.error:'Lichess did not import every game. Retry to import the remaining games.');
     }
-    progress('complete');
-    return this.studies;
   }
 }

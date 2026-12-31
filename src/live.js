@@ -1,4 +1,4 @@
-import { core, query, validId } from './blood.js';
+import { core, query, validId, withText, readText } from './blood.js';
 const domains = Array.from({length:6},(_,i)=>`socket${i}.lichess.org`);
 
 
@@ -46,7 +46,9 @@ export class LiveGames {
     this.updateStatus();
   }
   updateStatus() {
-    const next=!this.ids.length?'idle':this.paused?'paused':this.peers.every(peer=>peer.connected)?'connected':this.peers.some(peer=>peer.failures)?'reconnecting':'connecting';
+    const next=readText((ptr,len)=>core.viewer_live_status(
+      this.ids.length,this.paused,this.peers.every(peer=>peer.connected),
+      this.peers.some(peer=>peer.failures),ptr,len));
     if(next!==this.status){this.status=next;this.onStatus?.(next);}
   }
 }
@@ -101,12 +103,14 @@ class LivePeer {
   }
   receive(message) {
     if(this.stopped||!this.connected||!message||typeof message!=='object')return;
-    if(message.t==='n')this.pong();
-    else if(message.t==='batch'&&Array.isArray(message.d))message.d.forEach(item=>this.receive(item));
-    else if(message.t==='resync'||message.t==='serverRestart')this.reconnect();
-    else if(this.ids.includes(message.d?.id)) {
-      if(message.t==='fen')this.owner.onPosition?.(message.d);
-      else if(message.t==='finish')this.owner.onFinish?.(message.d);
+    const action=withText(message.t??'',(ptr,len)=>readText((out,size)=>
+      core.viewer_socket_event(ptr,len,this.ids.includes(message.d?.id),Array.isArray(message.d),out,size)));
+    switch(action){
+      case 'pong': this.pong(); break;
+      case 'batch': message.d.forEach(item=>this.receive(item)); break;
+      case 'reconnect': this.reconnect(); break;
+      case 'position': this.owner.onPosition?.(message.d); break;
+      case 'finish': this.owner.onFinish?.(message.d); break;
     }
   }
   ping() {
@@ -134,7 +138,7 @@ class LivePeer {
     if(this.stopped)return;
     this.failures++;
     this.domain=(this.domain+1)%domains.length;
-    this.retry=this.owner.timers.setTimeout(()=>this.connect(),core.viewer_backoff(this.failures,false));
+    this.retry=this.owner.timers.setTimeout(()=>this.connect(),core.viewer_backoff(this.failures));
     this.owner.updateStatus();
   }
   close() {

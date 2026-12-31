@@ -42,7 +42,9 @@ pub fn socket_full(count: u32) -> i32 {
 }
 
 @export("viewer_backoff")
-pub fn backoff(failures: i32, pairing: i32) -> i32 {
+pub fn socket_backoff(failures: i32) -> i32 { backoff(failures, 0) }
+
+fn backoff(failures: i32, pairing: i32) -> i32 {
     let delay: i32 = if pairing != 0 { 5000 } else { 3500 }
     let limit: i32 = if pairing != 0 { 60000 } else { 30000 }
     let attempt = 1i32
@@ -81,12 +83,6 @@ pub fn refresh_history(input: [u8], mut output: [u8]) -> u32 {
     write_text(mut output, std.json.encode(history(request)))
 }
 
-@export("viewer_discover")
-pub fn discover(requested: i32, elapsed: f64, empty: i32, finished: i32, arena: i32, changed: i32) -> i32 {
-    if requested != 0 || empty != 0 { return 1 }
-    if finished != 0 || elapsed < 30000.0 { return 0 }
-    if arena != 0 || changed != 0 || elapsed >= 120000.0 { 1 } else { 0 }
-}
 
 @export("viewer_refresh")
 pub fn refresh(force: i32, finished: i32, elapsed: f64) -> i32 {
@@ -116,4 +112,119 @@ test "the selected game gets history priority unless already refreshing" {
     })
     assert active.len() == 1
     assert active[0] == "a"
+}
+
+fn valid_user(id: str) -> bool {
+    if id.len() < 2 || id.len() > 30 { return false }
+    for c in id.chars() {
+        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45) { return false }
+    }
+    true
+}
+
+fn roster(users: Vec<str>) -> Vec<str> {
+    let result = Vec.new<str>()
+    let seen = Set.new<str>()
+    for id in users {
+        if valid_user(id) && seen.insert(id.clone()) { result.push(id.clone()) }
+        if result.len() == 300 { break }
+    }
+    result.sort()
+    result
+}
+
+@export("viewer_roster")
+pub fn stream_users(input: [u8], mut output: [u8]) -> u32 {
+    let users = try { std.json.decode<Vec<str>>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(roster(users)))
+}
+
+@export("viewer_live_status")
+pub fn live_status(watching: i32, paused: i32, connected: i32, failures: i32, mut output: [u8]) -> u32 {
+    let status = if watching == 0 { "idle" }
+        else if paused != 0 { "paused" }
+        else if connected != 0 { "connected" }
+        else if failures != 0 { "reconnecting" }
+        else { "connecting" }
+    write_text(mut output, status)
+}
+
+@export("viewer_socket_event")
+pub fn socket_event(kind: [u8], watched: i32, batch: i32, mut output: [u8]) -> u32 {
+    let action = match std.text.from_utf8_lossy(kind) {
+        "n" => "pong",
+        "batch" => if batch != 0 { "batch" } else { "ignore" },
+        "resync" | "serverRestart" => "reconnect",
+        "fen" => if watched != 0 { "position" } else { "ignore" },
+        "finish" => if watched != 0 { "finish" } else { "ignore" },
+        _ => "ignore"
+    }
+    write_text(mut output, action)
+}
+
+@derive(std.Json)
+struct PairingEvent {
+    kind: str
+    count: u32
+    paused: bool
+    connected: bool
+    scheduled: bool
+    retryAt: f64
+    rosterAt: f64
+    failures: i32
+    now: f64
+    limit: f64
+}
+
+@derive(std.Json)
+struct PairingAction {
+    action: str
+    retryAt: f64
+    rosterAt: f64
+    failures: i32
+    delay: f64
+}
+
+fn pairing_action(e: PairingEvent) -> PairingAction {
+    let retry = std.num.max(e.retryAt, e.limit)
+    let next = e.rosterAt
+    let failures = e.failures
+    let due = retry
+    let action = "schedule"
+    if e.count < 2 || e.paused { action = "stop" }
+    else if e.kind == "defer" && !e.scheduled { action = "idle" }
+    else if e.kind == "roster" || e.kind == "defer" {
+        if e.connected { due = std.num.max(retry, e.rosterAt) }
+    } else if e.kind == "connect" && e.now >= retry {
+        action = "open"
+        next = e.now + 60000.0
+    } else if e.kind == "closed" {
+        failures += 1
+        retry = std.num.max(retry, e.now + backoff(failures, 1).to_f64())
+        due = retry
+    }
+    PairingAction {
+        action: move action, retryAt: retry, rosterAt: next,
+        failures: failures, delay: std.num.max(0.0, due - e.now)
+    }
+}
+
+@export("viewer_pairings")
+pub fn pairing_step(input: [u8], mut output: [u8]) -> u32 {
+    let e = try { std.json.decode<PairingEvent>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(pairing_action(e)))
+}
+
+test "changing a connected roster respects both the roster and retry deadlines" {
+    let change = PairingEvent {
+        kind: "roster", count: 30, paused: false, connected: true, scheduled: false,
+        retryAt: 20000.0, rosterAt: 60000.0, failures: 0, now: 10000.0, limit: 0.0
+    }
+    assert pairing_action(change).delay == 50000.0
+    change.limit = 80000.0
+    assert pairing_action(change).delay == 70000.0
+    change.paused = true
+    assert pairing_action(change).action == "stop"
 }

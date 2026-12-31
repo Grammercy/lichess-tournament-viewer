@@ -26,7 +26,7 @@ struct Card {
     last: str
     board: str
     label: str
-    number: str
+    ply: u32
 }
 
 fn escape(value: str) -> str {
@@ -83,10 +83,9 @@ fn card_html(card: Card) -> str {
     let html = "<article class=\"game-card"
     if !card.playing { html.push(" completed") }
     html.push("\" data-game-id=\"$id\">")
-    if !card.number.is_empty() || !card.playing {
+    if !card.playing {
         html.push("<div class=\"game-topline\">")
-        html.push(card.number)
-        if !card.playing { html.push(result(card)) }
+        html.push(result(card))
         html.push("</div>")
     }
     if card.flipped {
@@ -107,9 +106,9 @@ fn card_html(card: Card) -> str {
         html.push(player_row(card, card.white, "white"))
     }
     let opening = escape(card.opening)
-    let caption = if card.opening.is_empty() { escape(card.variant) } else { opening.clone() }
+    let caption = if card.opening.is_empty() { escape(variant_name(card.variant)) } else { opening.clone() }
     html.push("<div class=\"game-bottomline\"><span class=\"opening-name\" title=\"$opening\">$caption</span>")
-    html.push("<div class=\"game-bottom-actions\"><span>${escape(card.last)}</span>")
+    html.push("<div class=\"game-bottom-actions\"><span>${escape(move_label(card))}</span>")
     html.push("<button class=\"flip-button\" data-flip=\"$id\" aria-label=\"Flip board\" title=\"Flip board\">")
     html.push(r#"<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 7 3-3 3 3M7 4v13m13 0-3 3-3-3m3 3V7"/></svg></button></div></div></article>"#)
     html
@@ -120,4 +119,10 @@ pub fn render_card(input: [u8], mut output: [u8]) -> u32 {
     let card = try { std.json.decode<Card>(std.text.from_utf8_lossy(input))? }
         catch { std.json.Bad { .. } => { return 0 } }
     write_text(mut output, card_html(card))
+}
+
+@export("viewer_result")
+pub fn game_result(playing: i32, winner: [u8], status: [u8], mut output: [u8]) -> u32 {
+    if playing != 0 { return write_text(mut output, "*") }
+    write_text(mut output, score(std.text.from_utf8_lossy(winner), std.text.from_utf8_lossy(status)))
 }

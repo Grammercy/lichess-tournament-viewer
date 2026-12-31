@@ -1,4 +1,4 @@
-import { core, readText, withText, validId, orderedGames } from './blood.js';
+import { core, query, readText, withText, validId, orderedGames } from './blood.js';
 import { defaultPosition, setupPosition } from 'chessops/variant';
 import { lichessRules } from 'chessops/compat';
 import { parseFen, makeFen } from 'chessops/fen';
@@ -9,12 +9,20 @@ export function parseTournament(value) {
   const input=String(value??'').trim();
   if(validId(input)) return {id:input,type:'tournament'};
   let url; try {url=new URL(/^https?:\/\//i.test(input)?input:`https://${input}`);} catch {throw new Error('Enter a Lichess tournament link or 8-character ID.');}
-  if(!['lichess.org','www.lichess.org'].includes(url.hostname)||!['http:','https:'].includes(url.protocol)) throw new Error('Enter a link from lichess.org.');
-  const match=url.pathname.match(/^\/(tournament|swiss)\/([a-zA-Z0-9]{8})\/?$/);
-  if(!match) throw new Error('Enter an Arena or Swiss tournament link.');
-  return {type:match[1],id:match[2]};
+  const {hostname,protocol,pathname}=url;
+  const {kind,id,error}=query(core.viewer_link,{hostname,protocol,pathname});
+  if(error)throw new Error(error);
+  return {type:kind,id};
 }
-export function isPlaying(game) { return ['created','started'].includes(game.status); }
+const statuses = new Map();
+function gameState(game) {
+  const status = game.status ?? '';
+  if (statuses.has(status)) return statuses.get(status);
+  const state = withText(status, core.viewer_game_state);
+  if (statuses.size < 64) statuses.set(status, state);
+  return state;
+}
+export function isPlaying(game) { return gameState(game) === 1; }
 export function isTournamentFinished(info) { return info?.isFinished===true||info?.status==='finished'; }
 export function tournamentView(games, info, options) {
   const ranks=new Map();
@@ -22,7 +30,7 @@ export function tournamentView(games, info, options) {
     const name=player.username??player.id??player.name??player.user?.id??player.user?.name;
     if(name&&Number.isInteger(player.rank)&&player.rank>0)ranks.set(name.toLowerCase(),player.rank);
   }
-  return orderedGames(games, ranks, isPlaying, {
+  return orderedGames(games, ranks, gameState, {
     ...options, swiss: options.swiss ? (info?.round === 0 ? -1 : 1) : 0,
   });
 }
@@ -32,12 +40,16 @@ export function orderTournamentGames(games, info, {playingFirst=false}={}) {
 export function currentSwissRoundGames(games, info) {
   return tournamentView(games, info, {swiss:true}).round;
 }
-export function resultOf(game) {return isPlaying(game)?'*':game.winner==='white'?'1–0':game.winner==='black'?'0–1':game.status==='aborted'?'Aborted':'½–½';}
+export function resultOf(game) {
+  return withText(game.winner ?? '', (winner, winnerLen) =>
+    withText(game.status ?? '', (status, statusLen) =>
+      readText((ptr, len) => core.viewer_result(isPlaying(game), winner, winnerLen, status, statusLen, ptr, len))));
+}
 export function mergeGameData(previous, game) {
   const merged={...previous,...game,moves:game.moves??previous?.moves,clocks:game.clocks??previous?.clocks,opening:game.opening??previous?.opening};
-  const exportIsBehindStream=previous&&!isPlaying(previous)&&isPlaying(game);
-  if(exportIsBehindStream){merged.status=previous.status;merged.winner=previous.winner;}
-  if(!isPlaying(game)&&typeof game.moves==='string')delete merged.live;
+  const action=core.viewer_merge(Boolean(previous),previous&&isPlaying(previous),isPlaying(game),typeof game.moves==='string');
+  if(action>0){merged.status=previous.status;merged.winner=previous.winner;}
+  if(action<0)delete merged.live;
   return merged;
 }
 export function withLivePosition(game, data, now=performance.now()) {
@@ -82,9 +94,11 @@ export function clockValues(game, position, now=performance.now()) {
   const initial=game.clock?.initial;
   const clocks=game.clocks??[];
   const offset=game.initialFen&&game.initialFen!=='startpos'?(parseFen(game.initialFen).unwrap().turn==='black'?1:0):0;
-  const values={white:initial,black:initial};
-  for(let i=Math.max(0,clocks.length-2);i<clocks.length;i++) values[(i+offset)%2?'black':'white']=clocks[i]/100;
-  return values;
+  function sample(black){
+    const time=core.viewer_clock_sample(initial,clocks.at(-1),clocks.at(-2),clocks.length,offset,black);
+    return Number.isNaN(time)?undefined:time;
+  }
+  return {white:sample(false),black:sample(true)};
 }
 export function formatClock(value) {
   return readText((ptr, len) => core.viewer_clock(Number.isFinite(value) ? value : NaN, ptr, len));

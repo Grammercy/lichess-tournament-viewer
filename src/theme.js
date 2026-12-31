@@ -1,3 +1,4 @@
+import { core, navigation, query } from './blood.js';
 import { boardHtml } from './board.js';
 import {
   boards2d, boards3d, pieces2d, pieces3d, defaults, defaultImage,
@@ -34,8 +35,14 @@ export function initThemeMenu() {
     catalogDimension = preferences.dimension;
     const boards = catalogDimension === '3d' ? boards3d : boards2d;
     const pieces = catalogDimension === '3d' ? pieces3d : pieces2d;
-    $('board-themes').innerHTML = boards.map(item => `<button class="catalog-option board-option" type="button" role="radio" aria-checked="false" data-board-theme="${item.id}"><span class="board-swatch" style="background-image:url('${item.url}')" aria-hidden="true"></span><span>${item.name}</span></button>`).join('');
-    $('piece-sets').innerHTML = pieces.map(item => `<button class="catalog-option piece-option" type="button" role="radio" aria-checked="false" data-piece-set="${item.id}"><img src="${pieceUrl(item, 'wN', catalogDimension, false, true)}" alt="" loading="lazy" width="48" height="48"><span>${item.name}</span></button>`).join('');
+    const options = query(core.viewer_catalog, {
+      boards: boards.map(({id, name, url}) => ({id, name, url})),
+      pieces: pieces.map(item => ({
+        id: item.id, name: item.name, url: pieceUrl(item, 'wN', catalogDimension, false, true),
+      })),
+    });
+    $('board-themes').innerHTML = options.boards;
+    $('piece-sets').innerHTML = options.pieces;
   }
   function status(saved) {
     const consent = store.consent();
@@ -144,8 +151,8 @@ export function initThemeMenu() {
   for (const [index, tab] of tabs.entries()) {
     tab.addEventListener('click', () => selectTab(tab));
     tab.addEventListener('keydown', event => {
-      const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null;
-      if (next !== null) { event.preventDefault(); tabs[next].focus(); selectTab(tabs[next]); }
+      const next = navigation(event.key, index, tabs.length);
+      if (next >= 0) { event.preventDefault(); tabs[next].focus(); selectTab(tabs[next]); }
     });
   }
   for (const option of menu.querySelectorAll('[name="theme"]')) option.addEventListener('change', () => set('mode', option.value));
@@ -161,9 +168,8 @@ export function initThemeMenu() {
   for (const grid of [$('board-themes'), $('piece-sets')]) grid.addEventListener('keydown', event => {
     const items = [...grid.children], index = items.indexOf(event.target.closest('button'));
     if (index < 0) return;
-    const offset = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 4, ArrowUp: -4 }[event.key];
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : offset ? (index + offset + items.length) % items.length : null;
-    if (next !== null) { event.preventDefault(); items[next].focus(); items[next].click(); }
+    const next = navigation(event.key, index, items.length, 4);
+    if (next >= 0) { event.preventDefault(); items[next].focus(); items[next].click(); }
   });
   $('theme-image-form').addEventListener('submit', event => {
     event.preventDefault();

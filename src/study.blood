@@ -36,3 +36,157 @@ pub fn export_error(count: u32, expected: u32, missing: u32, selected: u32, mut 
 pub fn authorized(matches: i32, age: f64) -> i32 {
     if matches != 0 && age <= 600000.0 { 1 } else { 0 }
 }
+
+@derive(std.Json)
+struct ImportState {
+    nameLength: u32
+    visibility: str
+    downloaded: bool
+    index: u32
+    total: u32
+    imported: u32
+    created: bool
+    complete: bool
+}
+
+@derive(std.Json)
+struct ImportAction {
+    phase: str
+    error: str = ""
+    start: u32 = 0
+    end: u32 = 0
+    initial: bool = false
+}
+
+fn next_import(s: ImportState) -> ImportAction {
+    if s.nameLength < 2 || s.nameLength > 100 ||
+        (s.visibility != "public" && s.visibility != "private" && s.visibility != "unlisted") {
+        return ImportAction { phase: "error", error: "Enter a study name between 2 and 100 characters and choose its visibility." }
+    }
+    if !s.downloaded { return ImportAction { phase: "download" } }
+    if s.complete { return ImportAction { phase: "complete" } }
+    if !s.created { return ImportAction { phase: "create" } }
+    let base = s.index * CHAPTER_LIMIT
+    ImportAction { phase: "import", start: base + s.imported, end: base + s.total, initial: s.imported == 0 }
+}
+
+@export("viewer_import")
+pub fn import_action(input: [u8], mut output: [u8]) -> u32 {
+    let state = try { std.json.decode<ImportState>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(next_import(state)))
+}
+
+@derive(std.Json)
+struct StudyDialog {
+    total: str
+    count: str
+    multiple: bool
+    imported: str
+    phase: str
+    signedIn: bool
+    started: bool
+    busy: bool
+    blocked: bool
+    uncertain: bool
+    created: bool
+    downloaded: bool
+    tournament: str
+    filtered: bool
+    exact: bool
+    label: str
+}
+
+@derive(std.Json)
+struct StudyControls {
+    summary: str
+    limit: str
+    status: str
+    submit: str
+    locked: bool
+    hideSubmit: bool
+    disabled: bool
+    progress: bool
+}
+
+fn study_controls(d: StudyDialog) -> StudyControls {
+    let action = if d.filtered { "Import filtered games" } else { "Import all games" }
+    let player = if !d.filtered { "" } else if d.exact { " by ${d.label}" } else { " matching \"${d.label}\"" }
+    let all = if d.filtered { "" } else { "all " }
+    let done = d.phase == "complete"
+    let status = match d.phase {
+        "download" => "Downloading tournament games…",
+        "create" => "Creating a Lichess study…",
+        "import" => "Imported ${d.imported} of ${d.total} games…",
+        "complete" => "Imported $all${d.total} games.",
+        _ => if d.signedIn { "Lichess connected. Choose $action to continue." }
+             else { "Sign in to Lichess to create studies in your account." }
+    }
+    let submit = if d.busy { "Importing…" }
+        else if !d.signedIn { "Sign in with Lichess" }
+        else if d.started { "Retry remaining games" } else { action.clone() }
+    let limit = if d.multiple {
+        "Lichess allows $CHAPTER_LIMIT chapters per study. This import will create ${d.count} studies."
+    } else { "This import will create one Lichess study." }
+    StudyControls {
+        summary: "Import $all${d.total} games$player from ${d.tournament}. Each game becomes a chapter.",
+        limit: move limit, status: move status, submit: move submit,
+        locked: d.busy || d.created, hideSubmit: done || d.uncertain,
+        disabled: d.busy || d.blocked, progress: d.busy && d.downloaded
+    }
+}
+
+@export("viewer_dialog")
+pub fn study_dialog(input: [u8], mut output: [u8]) -> u32 {
+    let dialog = try { std.json.decode<StudyDialog>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(study_controls(dialog)))
+}
+
+@derive(std.Json, Copy)
+struct Availability {
+    watching: bool
+    pending: bool
+    finished: bool
+    loading: bool
+    complete: bool
+    empty: bool
+    playing: bool
+    filtered: bool
+}
+
+@derive(std.Json)
+struct StudyButton {
+    hidden: bool
+    disabled: bool
+    title: str
+}
+
+@export("viewer_study_button")
+pub fn study_button(input: [u8], mut output: [u8]) -> u32 {
+    let a = try { std.json.decode<Availability>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    let waiting = a.loading || !a.complete
+    let title = if waiting { "Waiting for all tournament games" }
+        else if a.empty { "No games to import" }
+        else if a.playing { "Waiting for the last games to finish" }
+        else if a.filtered { "Import games matching the player filter into Lichess studies" }
+        else { "Import every tournament game into Lichess studies" }
+    let button = StudyButton {
+        hidden: !a.watching || a.pending || !a.finished,
+        disabled: waiting || a.empty || a.playing, title: move title
+    }
+    write_text(mut output, std.json.encode(button))
+}
+
+test "retrying a partial second study resumes at the first missing chapter" {
+    let job = ImportState {
+        nameLength: 10, visibility: "unlisted", downloaded: true,
+        index: 1, total: 8, imported: 3, created: true, complete: false
+    }
+    let next = next_import(job)
+    assert next.phase == "import"
+    assert next.start == 67
+    assert next.end == 72
+    assert !next.initial
+}

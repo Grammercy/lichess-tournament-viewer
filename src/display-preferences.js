@@ -1,5 +1,8 @@
-import { core, query, renderText } from './blood.js';
-import { boards2d, boards3d, pieces2d, pieces3d } from './lichess-themes.js';
+import { core, query, readText, renderText } from './blood.js';
+import themes from './lichess-themes.json' with { type: 'json' };
+
+const { boards2d, boards3d, pieces2d, pieces3d } = themes;
+const catalogIds = Object.fromEntries(Object.entries(themes).map(([key, items]) => [key, items.map(item => item.id)]));
 
 export { boards2d, boards3d, pieces2d, pieces3d };
 export const preferenceCookie = 'tv_display';
@@ -7,13 +10,7 @@ export const consentCookie = 'tv_cookie_choice';
 export const legacyStorageKey = 'tournament-viewer.theme';
 export const defaultImage = 'https://lichess1.org/assets/images/background/landscape.jpg';
 export const pieceCodes = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP'];
-export const defaults = Object.freeze({
-  mode: 'dark', picture: false, image: '', opacity: 100, roundness: 3,
-  dimension: '2d', board2d: 'brown', board3d: 'Woodi', piece2d: 'cburnett', piece3d: 'Basic',
-  boardOpacity: 100, brightness: 100, contrast: 100, hue: 0,
-  customColors: false, lightSquare: '#f0d9b5', darkSquare: '#b58863',
-  coordinates: true, highlights: true, density: 'compact',
-});
+export const defaults = Object.freeze(JSON.parse(readText(core.viewer_defaults, 512)));
 
 export function imageUrl(value) {
   if (!value) return '';
@@ -25,26 +22,15 @@ export function imageUrl(value) {
 }
 
 export function normalizePreferences(saved) {
-  const result = { ...defaults };
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return result;
-  for (const key of ['picture', 'customColors', 'coordinates', 'highlights']) {
-    if (typeof saved[key] === 'boolean') result[key] = saved[key];
+  const prefs = { ...defaults };
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return prefs;
+  for (const [key, fallback] of Object.entries(defaults)) {
+    const value = saved[key];
+    if (typeof value !== typeof fallback || (typeof value === 'number' && !Number.isFinite(value))) continue;
+    prefs[key] = value;
   }
-  for (const [key, values] of Object.entries({
-    mode: ['system', 'light', 'dark'], dimension: ['2d', '3d'], density: ['compact', 'comfortable'],
-    board2d: boards2d.map(x => x.id), board3d: boards3d.map(x => x.id),
-    piece2d: pieces2d.map(x => x.id), piece3d: pieces3d.map(x => x.id),
-  })) if (values.includes(saved[key])) result[key] = saved[key];
-  const sliders = {};
-  for (const key of ['opacity', 'roundness', 'boardOpacity', 'brightness', 'contrast', 'hue']) {
-    sliders[key] = Number.isFinite(saved[key]) ? saved[key] : defaults[key];
-  }
-  Object.assign(result, query(core.viewer_display, sliders));
-  for (const key of ['lightSquare', 'darkSquare']) {
-    if (typeof saved[key] === 'string' && /^#[a-f\d]{6}$/i.test(saved[key])) result[key] = saved[key];
-  }
-  try { result.image = imageUrl(saved.image ?? ''); } catch {}
-  return result;
+  try { prefs.image = imageUrl(prefs.image); } catch { prefs.image = ''; }
+  return query(core.viewer_display, { prefs, ...catalogIds });
 }
 
 export function readCookie(cookie, name) {

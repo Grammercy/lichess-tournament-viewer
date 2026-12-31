@@ -91,3 +91,31 @@ pub fn standings(input: [u8], mut output: [u8]) -> u32 {
     }
     write_text(mut output, html)
 }
+
+@derive(std.Json)
+struct FilterChange {
+    current: str
+    player: str
+    search: str
+    label: str
+}
+
+@derive(std.Json)
+struct Selection {
+    player: str
+    search: str
+    label: str
+    filter: str
+}
+
+@export("viewer_select")
+pub fn select_player(input: [u8], mut output: [u8]) -> u32 {
+    let e = try { std.json.decode<FilterChange>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    let selection = if e.current == e.player {
+        Selection { player: "", search: "", label: "", filter: "playing" }
+    } else {
+        Selection { player: e.player.clone(), search: e.search.clone(), label: e.label.clone(), filter: "all" }
+    }
+    write_text(mut output, std.json.encode(selection))
+}

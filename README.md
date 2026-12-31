@@ -30,7 +30,9 @@ A cookie notice offers “Save my preferences” or “Use without saving.” Di
 
 Install Node.js 22 or newer, [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22), and LLVM’s `wasm-ld` linker. The build looks for `$BLOOD`, then `~/.blood/bin/blood`, then `blood` on your PATH.
 
-Blood compiles the tournament rules, board and card markup, display calculations, live update policies, and study batching to WebAssembly. Both builds embed that module in `app.js`. JavaScript handles the DOM, browser storage, network requests, and chessops integration. The Worker proxy also runs in JavaScript.
+The Worker and Pages builds compile `src/*.blood` to WebAssembly and embed the module in `app.js`. Both use the same tournament, display, study, and live update rules.
+
+`src/session.blood` takes a tournament event and returns the updated session, the next request, and the delay before the next poll. `src/app.js` runs those requests and sends the results back to Blood. The browser modules also handle DOM events, animations, storage, OAuth, WebSockets, and chessops. The Worker proxy runs in JavaScript.
 
 ```sh
 npm install

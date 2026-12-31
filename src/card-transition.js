@@ -1,4 +1,5 @@
-const turnDuration=300,backgroundFadeDuration=160,logoHoldDuration=1500,logoFadeDuration=160;
+import {core,readText} from './blood.js';
+
 
 function heightWithoutPlaceholder(node,card){
   const visibility=card.style.contentVisibility;
@@ -30,10 +31,11 @@ export function flipGameSlot(node,{delay=0,getCard,onComplete,clearing=false,ent
   node.inert=true;
   node.style.height=`${height}px`;
   node.classList.add('game-slot-changing');
+  const timing=JSON.parse(readText((ptr,len)=>core.viewer_flip(delay,entering,ptr,len),256));
   const turn=turner.animate([
-    {transform:`rotateY(${entering?180:0}deg)`},
-    {transform:`rotateY(${entering?360:180}deg)`}
-  ],{duration:turnDuration,delay:delay+(entering?logoFadeDuration+backgroundFadeDuration:0),easing:'cubic-bezier(.4,0,.2,1)',fill:'both'});
+    {transform:`rotateY(${timing.from}deg)`},
+    {transform:`rotateY(${timing.to}deg)`}
+  ],{duration:timing.turn,delay:timing.turnDelay,easing:'cubic-bezier(.4,0,.2,1)',fill:'both'});
   const animations=[turn];
   let completion=turn;
   if(clearing||entering){
@@ -49,10 +51,10 @@ export function flipGameSlot(node,{delay=0,getCard,onComplete,clearing=false,ent
     back.append(background,logo);
     turner.append(back);
     const backgroundFade=background.animate([{opacity:entering?0:1},{opacity:entering?1:0}],{
-      duration:backgroundFadeDuration,delay:delay+(entering?logoFadeDuration:turnDuration),fill:'both'
+      duration:timing.backdrop,delay:timing.backdropDelay,fill:'both'
     });
     const logoFade=logo.animate([{opacity:entering?0:1},{opacity:entering?1:0}],{
-      duration:logoFadeDuration,delay:delay+(entering?0:turnDuration+backgroundFadeDuration+logoHoldDuration),fill:'both'
+      duration:timing.logo,delay:timing.logoDelay,fill:'both'
     });
     animations.push(backgroundFade,logoFade);
     if(clearing)completion=logoFade;

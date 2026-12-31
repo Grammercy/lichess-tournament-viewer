@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gamePosition, parseTournament, clockValues, formatClock, isPlaying, mergeGameData, withLivePosition } from '../src/model.js';
+import { resultOf, gamePosition, parseTournament, clockValues, formatClock, isPlaying, mergeGameData, withLivePosition } from '../src/model.js';
 
 test('accepts Arena, Swiss and bare IDs, and rejects other hosts and routes',()=>{
   assert.deepEqual(parseTournament(' lichess.org/swiss/abcdefgh '),{type:'swiss',id:'abcdefgh'});
@@ -138,4 +138,12 @@ test('streamed FENs support promotions, crazyhouse drops, and variant terminal p
   assert.equal(gamePosition(drop).squares[21],'wN');assert.deepEqual(gamePosition(drop).last,{role:'knight',to:21});
   const atomic=withLivePosition({variant:'atomic'},{fen:'8/8/8/8/8/8/8/7K b',lm:'h7h8'},1000);
   assert.equal(gamePosition(atomic).squares[7],'wK');
+});
+
+test('game result labels distinguish live, aborted, drawn and decisive games',()=>{
+  assert.equal(resultOf({status:'started'}),'*');
+  assert.equal(resultOf({status:'aborted'}),'Aborted');
+  assert.equal(resultOf({status:'draw'}),'½–½');
+  assert.equal(resultOf({status:'mate',winner:'white'}),'1–0');
+  assert.equal(resultOf({status:'resign',winner:'black'}),'0–1');
 });

@@ -1,3 +1,4 @@
+import {core,readText} from './blood.js';
 import { isPlaying } from './model.js';
 
 export class ApiError extends Error { constructor(message,status=0,retryAfter=0){super(message);this.status=status;this.retryAfter=retryAfter;} }
@@ -8,9 +9,8 @@ async function checked(path,options={}) {
 }
 function checkedResponse(response){
   if(response.ok)return response;
-  if(response.status===429)throw new ApiError('Lichess rate limit. Updates will retry shortly.',429,Math.max(60,Number(response.headers.get('Retry-After'))||60));
-  if(response.status===404)throw new ApiError('Tournament not found. Check the link or ID.',404);
-  throw new ApiError(`Could not load Lichess data (${response.status}). Try again.`,response.status);
+  const retry=response.status===429 ? core.viewer_retry_seconds(Number(response.headers.get('Retry-After'))) : 0;
+  throw new ApiError(readText((ptr,len)=>core.viewer_api_error(response.status,ptr,len)),response.status,retry);
 }
 export async function streamPlayerGames(users,signal,onGame,onOpen){
   const response=checkedResponse(await fetch('https://lichess.org/api/stream/games-by-users?withCurrentGames=true',{
@@ -58,5 +58,6 @@ export async function discoverTournamentGames(tournament,signal,onGame,{shouldHy
   await refreshGames([...ongoingWithoutMoves.values()].filter(shouldHydrate).map(game=>game.id),signal,onGame);
 }
 export async function refreshGames(ids,signal,onGame){
-  for(let i=0;i<ids.length;i+=300){const response=await checked('/api/games/export/_ids?moves=true&clocks=true&opening=true',{method:'POST',headers:{Accept:'application/x-ndjson','Content-Type':'text/plain'},body:ids.slice(i,i+300).join(','),signal});await readNdjson(response,onGame);}
+  const limit=core.viewer_export_limit();
+  for(let i=0;i<ids.length;i+=limit){const response=await checked('/api/games/export/_ids?moves=true&clocks=true&opening=true',{method:'POST',headers:{Accept:'application/x-ndjson','Content-Type':'text/plain'},body:ids.slice(i,i+limit).join(','),signal});await readNdjson(response,onGame);}
 }

@@ -1,4 +1,4 @@
-import { core } from './blood.js';
+import { core, query } from './blood.js';
 import { streamPlayerGames } from './api.js';
 
 export class PairingStream {
@@ -13,38 +13,38 @@ export class PairingStream {
     this.failures=0;
   }
   watch(users){
-    const next=[...new Set(users.map(user=>String(user??'').toLowerCase()).filter(user=>/^[a-z0-9_-]{2,30}$/.test(user)))].slice(0,300).sort();
+    const next=query(core.viewer_roster,users.map(user=>String(user??'').toLowerCase()));
     if(next.length===this.users.length&&next.every((user,i)=>user===this.users[i]))return;
     this.users=next;
-    if(next.length<2){this.stop();return;}
-    this.schedule(Math.max(this.retryAt,this.controller?this.rosterAt:0)-this.now());
+    this.dispatch('roster');
   }
   pause(paused){
     if(this.paused===paused)return;
     this.paused=paused;
-    if(paused)this.stop();
-    else this.schedule(this.retryAt-this.now());
+    this.dispatch('pause');
   }
-  close(){this.users=[];this.stop();}
-  deferUntil(at){
-    this.retryAt=Math.max(this.retryAt,at);
-    if(this.timer!==null)this.schedule(Math.max(this.retryAt,this.controller?this.rosterAt:0)-this.now());
-  }
-  stop(){
-    this.timers.clearTimeout(this.timer);this.timer=null;
-    this.controller?.abort();this.controller=null;
-  }
-  schedule(delay=0){
-    this.timers.clearTimeout(this.timer);this.timer=null;
-    if(this.paused||this.users.length<2)return;
-    this.timer=this.timers.setTimeout(()=>{this.timer=null;void this.connect();},Math.max(0,delay));
+  close(){this.users=[];this.dispatch('close');}
+  deferUntil(at){this.dispatch('defer',at);}
+  dispatch(kind,limit=0){
+    const {action,delay,retryAt,rosterAt,failures}=query(core.viewer_pairings,{
+      kind,limit,now:this.now(),count:this.users.length,paused:this.paused,
+      connected:Boolean(this.controller),scheduled:this.timer!==null,
+      retryAt:this.retryAt,rosterAt:this.rosterAt,failures:this.failures,
+    });
+    Object.assign(this,{retryAt,rosterAt,failures});
+    if(action==='idle')return;
+    this.timers.clearTimeout(this.timer);
+    this.timer=null;
+    if(action==='schedule'){
+      this.timer=this.timers.setTimeout(()=>{this.timer=null;this.dispatch('connect');},delay);
+      return;
+    }
+    this.controller?.abort();
+    this.controller=null;
+    if(action==='open')void this.connect();
   }
   async connect(){
-    if(this.paused||this.users.length<2)return;
-    if(this.now()<this.retryAt){this.schedule(this.retryAt-this.now());return;}
-    this.controller?.abort();
     const controller=this.controller=new AbortController();
-    this.rosterAt=this.now()+60000;
     try{
       await this.stream([...this.users],controller.signal,game=>{
         if(this.controller===controller&&!controller.signal.aborted)this.onGame(game);
@@ -58,8 +58,6 @@ export class PairingStream {
     }
     if(this.controller!==controller||controller.signal.aborted)return;
     this.controller=null;
-    this.failures++;
-    this.retryAt=Math.max(this.retryAt,this.now()+core.viewer_backoff(this.failures,true));
-    this.schedule(this.retryAt-this.now());
+    this.dispatch('closed');
   }
 }

@@ -23,3 +23,48 @@ pub fn advance(mut values: [f64], milliseconds: f64) -> i32 {
     }
     settled
 }
+
+@derive(std.Json, Copy)
+struct Flip {
+    turn: u32
+    turnDelay: u32
+    backdrop: u32
+    backdropDelay: u32
+    logo: u32
+    logoDelay: u32
+    from: u32
+    to: u32
+}
+
+@export("viewer_flip")
+pub fn flip_timing(delay: u32, entering: i32, mut output: [u8]) -> u32 {
+    let turn = 300u32
+    let fade = 160u32
+    let hold = 1500u32
+    let start = if entering != 0 { 180u32 } else { 0u32 }
+    let timing = Flip {
+        turn: turn, turnDelay: if entering != 0 { delay + 2 * fade } else { delay },
+        backdrop: fade, backdropDelay: delay + if entering != 0 { fade } else { turn },
+        logo: fade, logoDelay: if entering != 0 { delay } else { delay + turn + fade + hold },
+        from: start, to: start + 180
+    }
+    write_text(mut output, std.json.encode(timing))
+}
+
+@export("viewer_stagger")
+pub fn stagger(wave: u32) -> u32 { wave * 80 }
+
+@export("viewer_hold")
+pub fn hold_result(was_playing: i32, finished: i32, until: f64, now: f64) -> f64 {
+    if was_playing != 0 && finished != 0 { now + 500.0 } else { until }
+}
+
+@export("viewer_impulse")
+pub fn impulse(mut values: [f64]) {
+    let distance = values[6] - values[0]
+    let direction: f64 = if distance < 0.0 { -1.0 } else if distance > 0.0 { 1.0 } else { 0.0 }
+    let speed = 3.8 * std.num.clamp((values[2] - 0.85) / 0.15, 0.0, 1.0)
+    let previous = values[5]
+    values[5] = std.num.min(previous, -speed)
+    values[3] += direction * values[1] * (previous - values[5]) / 2.0
+}

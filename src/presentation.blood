@@ -1,0 +1,112 @@
+namespace viewer
+
+fn variant_name(key: str) -> str {
+    match key {
+        "standard" => "Standard", "chess960" => "Chess960",
+        "kingOfTheHill" => "King of the Hill", "threeCheck" => "Three-check",
+        "racingKings" => "Racing Kings", "crazyhouse" => "Crazyhouse",
+        "atomic" => "Atomic", "horde" => "Horde", "antichess" => "Antichess",
+        "fromPosition" => "From position", _ => key.clone()
+    }
+}
+
+@derive(std.Json)
+struct Details {
+    name: str
+    swiss: bool
+    perf: str
+    rated: bool
+    variant: str
+    finished: bool
+    pending: bool
+    round: u32
+    rounds: u32
+    minutes: str
+    clock: str
+    players: str
+    id: str
+}
+
+@derive(std.Json)
+struct Heading {
+    title: str
+    name: str
+    kind: str
+    status: str
+    playing: bool
+    rated: str
+    clock: str
+    players: str
+    duration: str
+    url: str
+}
+
+fn heading(d: Details) -> Heading {
+    let kind = if d.swiss { "SWISS" } else { "${d.perf} ARENA" }
+    let status = if d.finished { "FINISHED" } else if d.pending { "UPCOMING" } else { "PLAYING" }
+    let rating = if d.rated { "Rated" } else { "Casual" }
+    let duration = if d.swiss { "${d.round} / ${d.rounds} rounds" } else { "${d.minutes} minutes" }
+    let route = if d.swiss { "swiss" } else { "tournament" }
+    Heading {
+        title: "Viewing ${d.name}", name: d.name.clone(), kind: move kind,
+        status: move status, playing: !d.finished && !d.pending,
+        rated: "$rating · ${variant_name(d.variant)}", clock: d.clock.clone(),
+        players: d.players.clone(), duration: move duration, url: "https://lichess.org/$route/${d.id}"
+    }
+}
+
+@export("viewer_heading")
+pub fn render_heading(input: [u8], mut output: [u8]) -> u32 {
+    let details = try { std.json.decode<Details>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(heading(details)))
+}
+
+@derive(std.Json)
+struct Connection {
+    playing: bool
+    finished: bool
+    loading: bool
+    status: str
+}
+
+@export("viewer_status")
+pub fn render_status(input: [u8], mut output: [u8]) -> u32 {
+    let c = try { std.json.decode<Connection>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    let label = if c.playing && c.status == "connected" { "Live" }
+        else if c.loading { "Loading games…" }
+        else if c.finished && !c.playing { "Finished" }
+        else if !c.playing { "Connected" }
+        else if c.status == "reconnecting" { "Reconnecting…" }
+        else if c.status == "paused" { "Paused" }
+        else { "Connecting…" }
+    write_text(mut output, label)
+}
+
+@export("viewer_navigation")
+pub fn navigation(key: [u8], index: i32, count: i32, columns: i32) -> i32 {
+    if index < 0 || count <= 0 { return -1 }
+    let offset = match std.text.from_utf8_lossy(key) {
+        "Home" => { return 0 }, "End" => { return count - 1 },
+        "ArrowRight" => 1i32, "ArrowLeft" => -1i32,
+        "ArrowDown" => columns, "ArrowUp" => -columns, _ => 0i32
+    }
+    if offset == 0 { return -1 }
+    (index + count + offset % count) % count
+}
+
+fn square_at(uci: str, start: u64) -> bool {
+    let file = uci.byte(start)
+    let rank = uci.byte(start + 1)
+    file >= 97 && file <= 104 && rank >= 49 && rank <= 56
+}
+
+fn move_label(card: Card) -> str {
+    if card.last.is_empty() { return "—" }
+    if !card.live { return "${(card.ply + 1) / 2}. ${card.last}" }
+    if card.last.len() >= 4 && square_at(card.last, 0) && square_at(card.last, 2) {
+        return "${card.last[0..2]}–${card.last[2..card.last.len()]}"
+    }
+    card.last.clone()
+}
