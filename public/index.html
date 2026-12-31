@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#161512"><meta name="description" content="Follow every game in a Lichess Arena or Swiss tournament on one board wall.">
-  <title>Tournament Viewer</title>
+  <title>Tournament viewer</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="./style.css"><script type="module" src="./app.js"></script>
 </head>
 <body>
   <header class="site-header">
-    <a class="brand" href="./" aria-label="Tournament View home"><img src="./lichess.svg" alt="" width="36" height="36"><span>lichess<span class="brand-org">.org</span></span></a>
-    <div class="header-divider"></div><span class="product-name">Tournament view</span>
+    <a class="brand" href="./" aria-label="Tournament viewer home"><img src="./lichess.svg" alt="" width="36" height="36"><span>lichess<span class="brand-org">.org</span></span></a>
+    <div class="header-divider"></div><span class="product-name">Tournament viewer</span>
     <div class="header-end"><a href="https://lichess.org/tournament" target="_blank" rel="noopener">Explore tournaments <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3h7v7M21 3l-11 11M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg></a>
       <div class="theme-picker" id="theme-picker">
         <button class="icon-button theme-button" id="theme-button" type="button" title="Theme" aria-label="Theme" aria-haspopup="dialog" aria-expanded="false" aria-controls="theme-menu"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 1.8-4.2 1.5 1.5 0 0 1 1.1-2.5H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="10" r=".8"/><circle cx="10" cy="6.5" r=".8"/><circle cx="14.5" cy="6.5" r=".8"/><circle cx="17" cy="10" r=".8"/></svg><span class="theme-button-label">Theme</span><svg class="theme-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button>
@@ -47,7 +47,7 @@
           <label class="theme-opacity-label" for="theme-roundness">Roundness <output id="theme-roundness-value" for="theme-roundness">3px</output></label><input id="theme-roundness" class="theme-opacity" type="range" min="0" max="15" value="3" step="1" data-preference="roundness" data-unit="px">
           </div>
           <div id="board-settings" role="tabpanel" aria-labelledby="board-tab" hidden>
-            <div class="catalog-heading"><h3>Board colors</h3><span id="board-theme-count"></span></div>
+            <div class="catalog-heading"><h3>Board colors</h3></div>
             <div id="board-themes" class="theme-catalog" role="radiogroup" aria-label="Board theme"></div>
             <div id="custom-board-controls"><label class="theme-switch" for="custom-board-colors"><span>Custom colors</span><input id="custom-board-colors" type="checkbox" role="switch" data-preference="customColors"></label>
               <div id="custom-square-colors" class="custom-square-colors" hidden><label for="light-square-color">Light squares <input id="light-square-color" type="color" value="#f0d9b5" data-preference="lightSquare"></label><label for="dark-square-color">Dark squares <input id="dark-square-color" type="color" value="#b58863" data-preference="darkSquare"></label></div>
@@ -62,7 +62,7 @@
             <label class="theme-select-label" for="board-size">Board size <select id="board-size" data-preference="density"><option value="compact">More boards</option><option value="comfortable">Larger boards</option></select></label>
           </div>
           <div id="piece-settings" role="tabpanel" aria-labelledby="pieces-tab" hidden>
-            <div class="catalog-heading"><h3>Piece set</h3><span id="piece-set-count"></span></div>
+            <div class="catalog-heading"><h3>Piece set</h3></div>
             <div id="piece-sets" class="theme-catalog" role="radiogroup" aria-label="Piece set"></div>
           </div>
           <div class="theme-menu-footer"><p id="preference-status" role="status"></p><div><button id="show-cookie-settings" class="theme-text-button" type="button">Cookie settings</button><button id="reset-display-settings" class="theme-text-button" type="button">Reset all</button></div></div>
@@ -72,15 +72,13 @@
   </header>
   <div class="app-shell awaiting-tournament">
     <aside class="sidebar">
-      <div class="sidebar-heading"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3h8v6a4 4 0 0 1-8 0V3Zm0 2H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 1v7m-5 1h10"/></svg> TOURNAMENT</div>
       <form id="tournament-form" class="tournament-form">
         <label for="tournament-input">Tournament link or ID</label>
         <div class="link-input"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m10 13 4-4m-7 5-1 1a4 4 0 0 0 6 6l4-4a4 4 0 0 0 0-6m1-1 1-1a4 4 0 0 0-6-6L8 7a4 4 0 0 0 0 6"/></svg><input id="tournament-input" placeholder="lichess.org/tournament/…" autocomplete="off" spellcheck="false" required></div>
-        <button class="watch-button" id="watch-button" type="submit"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg> Watch tournament</button>
+        <button class="watch-button" id="watch-button" type="submit">Watch tournament</button>
       </form>
       <section class="tournament-panel" id="tournament-panel" hidden>
-        <div class="tournament-emblem"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 7h16v12a8 8 0 0 1-16 0V7Z M16 11H8v5a8 8 0 0 0 8 8 M32 11h8v5a8 8 0 0 1-8 8 M24 27v9 M20 40v-4h8v4 M16 40h16"/></svg></div>
-        <span class="eyebrow" id="tournament-kind"></span><h2 id="tournament-name"></h2>
+        <span class="eyebrow" id="tournament-kind"></span>
         <div class="tournament-badges"><span id="tournament-status" class="tag"></span><span id="rated-label"></span></div>
         <dl class="tournament-facts"><div><dt>Time control</dt><dd id="time-control"></dd></div><div><dt>Players</dt><dd id="player-count"></dd></div><div><dt>Duration</dt><dd id="duration"></dd></div></dl>
         <a id="tournament-external" class="text-link" href="https://lichess.org/tournament" target="_blank" rel="noopener">View on Lichess <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3h7v7M21 3l-11 11M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg></a>
@@ -88,8 +86,7 @@
       <section class="standings-panel" id="standings-panel" hidden><div class="section-label">TOP PLAYERS <span>POINTS</span></div><ol id="standings"></ol><p id="standings-note" class="form-hint"></p></section>
     </aside>
     <main>
-      <div class="page-heading" id="page-heading" hidden><h1 id="page-tournament-name"></h1><div class="update-status" id="update-status"></div></div>
-      <div class="summary-strip" id="summary-strip" hidden><div><span class="summary-number" id="total-count">0</span><span>games</span></div><span class="strip-divider"></span><div><span class="live-dot"></span><span class="summary-number" id="playing-count">0</span><span>playing</span></div><span class="strip-divider"></span><div><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 12 4 4L19 6"/></svg><span class="summary-number" id="finished-count">0</span><span>finished</span></div><button id="import-study" class="study-import-button" type="button" aria-haspopup="dialog" aria-controls="study-import-dialog" hidden><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 15v5h14v-5"/></svg>Import to study</button></div>
+      <div class="page-heading" id="page-heading" hidden><h1 id="page-tournament-name"></h1><div class="heading-actions"><span id="round-playing" class="round-playing" hidden><span id="playing-count">0</span> playing</span><div class="update-status" id="update-status"></div><button id="import-study" class="study-import-button" type="button" aria-haspopup="dialog" aria-controls="study-import-dialog" hidden><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 15v5h14v-5"/></svg>Import to study</button></div></div>
       <div class="toolbar" id="toolbar" hidden><div class="game-tabs" role="tablist" aria-label="Games"><button class="game-tab" role="tab" aria-selected="false" data-filter="all">All games <span id="tab-all">0</span></button><button class="game-tab active" role="tab" aria-selected="true" data-filter="playing"><span id="playing-tab-label">Playing</span> <span id="tab-playing">0</span></button><button class="game-tab" role="tab" aria-selected="false" data-filter="finished">Finished <span id="tab-finished">0</span></button></div><div class="view-controls"><label class="search-input"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="player-search" placeholder="Find a player" aria-label="Find a player"></label><div class="density-controls" aria-label="Board size"><button class="icon-button" data-density="comfortable" title="Larger boards" aria-label="Larger boards"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button><button class="icon-button selected" data-density="compact" title="More boards" aria-label="More boards"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 3h4v4H3zm7 0h4v4h-4zm7 0h4v4h-4zM3 10h4v4H3zm7 0h4v4h-4zm7 0h4v4h-4zM3 17h4v4H3zm7 0h4v4h-4zm7 0h4v4h-4z"/></svg></button></div><button id="refresh-button" class="icon-button" title="Refresh games" aria-label="Refresh games"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 7v5h-5M4 17v-5h5m-4-3a8 8 0 0 1 13-4l3 3M3 16l3 3a8 8 0 0 0 13-4"/></svg></button></div></div>
       <div id="notice" role="status" aria-live="polite" hidden></div>
       <div class="no-tournament" id="no-tournament" role="status">
@@ -97,14 +94,12 @@
           <img class="homura-icon" src="./homura.png" alt="Homura Akemi" width="171" height="350" draggable="false">
           <button id="paste-link-prompt" class="prompt-bubble" type="button" aria-controls="tournament-input">
             <span class="prompt-title">Paste a tournament link</span>
-            <span class="prompt-hint">Then choose Watch tournament.</span>
           </button>
         </div>
       </div>
       <div id="loading-state" class="loading-state" role="status" aria-live="polite" hidden>
         <span class="loading-spinner" aria-hidden="true"></span>
         <h2 id="loading-title">Loading tournament…</h2>
-        <p id="loading-message">Getting tournament details from Lichess.</p>
       </div>
       <section id="game-grid" class="game-grid compact" aria-label="Tournament games" aria-busy="false"></section>
       <div id="tournament-over" class="tournament-complete" role="status" hidden>
@@ -128,7 +123,7 @@
   </div>
   <section id="cookie-notice" class="cookie-notice" aria-labelledby="cookie-notice-title" hidden>
     <h2 id="cookie-notice-title">Save your display preferences?</h2>
-    <p>This viewer can use a cookie to remember your theme, board, and piece settings for one year. You can also use it without saving. A separate cookie remembers your choice.</p>
+    <p>A cookie can keep your theme, board, and piece settings for one year. A separate cookie remembers this choice.</p>
     <div class="cookie-actions"><button id="allow-preference-cookies" type="button">Save my preferences</button><button id="decline-preference-cookies" type="button">Use without saving</button></div>
     <p id="cookie-save-error" role="alert" hidden>Your browser could not save this cookie. Your settings still work for this visit.</p>
   </section>

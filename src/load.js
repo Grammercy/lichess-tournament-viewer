@@ -1,6 +1,5 @@
 import { tournamentDetails, tournamentRankings, discoverTournamentGames } from './api.js';
 
-// Each attempt owns its streams so cancellation and Swiss fallback cannot mix games.
 export async function loadTournamentData(tournament,signal,callbacks){
   try {
     return await loadAttempt(tournament,signal,callbacks);
@@ -30,8 +29,7 @@ async function loadAttempt(tournament,signal,{onInfo,onRankings,onGame,onGamesCo
     gamesComplete=true;
     if(confirmed&&active())onGamesComplete();
   });
-  // Observe every rejection immediately, including failures before details arrive.
-  const settled=Promise.allSettled([detailsRequest,rankingsRequest,gamesRequest]);
+  const allRejectionsHandled=Promise.allSettled([detailsRequest,rankingsRequest,gamesRequest]);
   try {
     let info;
     try {info=await detailsRequest;}catch(error){if(error.status===404)error.detailsNotFound=true;throw error;}
@@ -47,7 +45,7 @@ async function loadAttempt(tournament,signal,{onInfo,onRankings,onGame,onGamesCo
     return {tournament,info:{...info,rankingPlayers:rankings}};
   } finally {
     controller.abort();
-    await settled;
+    await allRejectionsHandled;
     signal.removeEventListener('abort',abort);
   }
 }

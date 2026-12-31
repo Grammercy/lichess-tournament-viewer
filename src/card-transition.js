@@ -1,16 +1,18 @@
 const turnDuration=300,backgroundFadeDuration=160,logoHoldDuration=1500,logoFadeDuration=160;
 
-// Replacements occupy the reverse face throughout a single half-turn.
-// Empty slots keep the logo after their card background fades away.
+function heightWithoutPlaceholder(node,card){
+  const visibility=card.style.contentVisibility;
+  card.style.contentVisibility='visible';
+  const {height}=node.getBoundingClientRect();
+  card.style.contentVisibility=visibility;
+  return height;
+}
+
 export function flipGameSlot(node,{delay=0,getCard,onComplete,clearing=false,entering=false}) {
   if(document.hidden||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return null;
   const card=node.querySelector('.game-card'),bounds=node.getBoundingClientRect();
   if(!card||!bounds.width||!bounds.height||bounds.bottom<=0||bounds.top>=window.innerHeight||bounds.right<=0||bounds.left>=window.innerWidth)return null;
-  // Newly inserted cards can still report their intrinsic placeholder height.
-  const visibility=card.style.contentVisibility;
-  card.style.contentVisibility='visible';
-  const rect=node.getBoundingClientRect();
-  card.style.contentVisibility=visibility;
+  const height=heightWithoutPlaceholder(node,card);
 
   const scene=document.createElement('div');
   scene.className='game-slot-scene';
@@ -26,7 +28,7 @@ export function flipGameSlot(node,{delay=0,getCard,onComplete,clearing=false,ent
 
   const wasInert=node.inert;
   node.inert=true;
-  node.style.height=`${rect.height}px`;
+  node.style.height=`${height}px`;
   node.classList.add('game-slot-changing');
   const turn=turner.animate([
     {transform:`rotateY(${entering?180:0}deg)`},
@@ -46,7 +48,6 @@ export function flipGameSlot(node,{delay=0,getCard,onComplete,clearing=false,ent
     logo.height=100;
     back.append(background,logo);
     turner.append(back);
-    // Fade each element separately so the turner's 3D faces stay intact.
     const backgroundFade=background.animate([{opacity:entering?0:1},{opacity:entering?1:0}],{
       duration:backgroundFadeDuration,delay:delay+(entering?logoFadeDuration:turnDuration),fill:'both'
     });

@@ -36,8 +36,6 @@ export function initThemeMenu() {
     const pieces = catalogDimension === '3d' ? pieces3d : pieces2d;
     $('board-themes').innerHTML = boards.map(item => `<button class="catalog-option board-option" type="button" role="radio" aria-checked="false" data-board-theme="${item.id}"><span class="board-swatch" style="background-image:url('${item.url}')" aria-hidden="true"></span><span>${item.name}</span></button>`).join('');
     $('piece-sets').innerHTML = pieces.map(item => `<button class="catalog-option piece-option" type="button" role="radio" aria-checked="false" data-piece-set="${item.id}"><img src="${pieceUrl(item, 'wN', catalogDimension, false, true)}" alt="" loading="lazy" width="48" height="48"><span>${item.name}</span></button>`).join('');
-    $('board-theme-count').textContent = `${boards.length} themes`;
-    $('piece-set-count').textContent = `${pieces.length} sets`;
   }
   function status(saved) {
     const consent = store.consent();

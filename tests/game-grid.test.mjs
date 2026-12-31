@@ -5,9 +5,8 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { isPlaying } from '../src/model.js';
 
-// Exercise the real grid and card updates with controllable animation completion.
 const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
-const gridSource=source.slice(source.indexOf('function clearSlotTransitions()'),source.indexOf('function render(){'));
+const gridSource=source.slice(source.indexOf('function clearSlotTransitions()'),source.indexOf('function render() {'));
 const games=['playing1','finished1','playing2','finished2'].map(id=>({id,status:id.startsWith('playing')?'started':'mate',moves:'e4 e5'}));
 
 function harness(){
@@ -24,7 +23,7 @@ function harness(){
     return {content:{},set innerHTML(id){const card=node();card.id=id;card.game=state.games.get(id);card.querySelector=selector=>selector==='.board-button'?{innerHTML:''}:null;this.content.firstElementChild=card;}};
   }};
   let reducedMotion=false;
-  const state={tournament:{type:'tournament',id:'testtour'},filter:'all',search:'',player:null,games:new Map(games.map(game=>[game.id,game])),flipped:new Set(),playingIds:new Set(),loading:false,pendingLoad:false};
+  const state={tournament:{type:'tournament',id:'testtour'},filter:'all',search:'',player:null,games:new Map(games.map(game=>[game.id,game])),flipped:new Set(),loading:false,pendingLoad:false};
   const context=vm.createContext({
     core,query,state,document,isPlaying,performance:{now:()=>now},window:{matchMedia:()=>({matches:reducedMotion})},
     setTimeout(fn,delay){const id=++timerId;timers.set(id,{fn,at:now+delay});return id;},clearTimeout(id){timers.delete(id);},

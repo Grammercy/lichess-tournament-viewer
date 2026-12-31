@@ -22,4 +22,4 @@ await collect('public');
 assets['/app.js'] = await readFile('dist/app.js','utf8');
 const worker = await readFile('worker/index.js','utf8');
 await writeFile('dist/server/index.js', `const ASSETS = ${JSON.stringify(assets)};\n${worker}`);
-console.log(`Built Tournament View: ${Object.keys(assets).length} assets, Worker entrypoint ready.`);
+console.log(`Built tournament viewer: ${Object.keys(assets).length} assets, Worker entrypoint ready.`);

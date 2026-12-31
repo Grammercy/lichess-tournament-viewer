@@ -1,6 +1,4 @@
 import { core, query, validId } from './blood.js';
-// The same position/clock messages used by Lichess's mini-game boards.
-// /api/socket permits third-party clients; /socket/v5 is restricted to Lichess.
 const domains = Array.from({length:6},(_,i)=>`socket${i}.lichess.org`);
 
 
@@ -33,7 +31,6 @@ export class LiveGames {
       this.updateStatus();
       return;
     }
-    // Keep each ongoing game on its current socket as other games finish.
     const groups=query(core.viewer_subscriptions,{ids:this.ids,peers:this.peers.map(peer=>peer.ids)});
     const existing=this.peers.length;
     this.peers=this.peers.filter((peer,index)=>{
@@ -67,9 +64,7 @@ class LivePeer {
     if(ids.length===this.ids.length&&ids.every((id,i)=>id===this.ids[i]))return;
     this.ids=ids;
     if(this.connected){
-      // startWatching adds IDs to a 16-game queue. Removed games still occupy
-      // it, so reuse can silently evict games we still need to watch.
-      if(core.viewer_socket_full(new Set([...this.subscribedIds,...ids]).size)){
+      if(core.viewer_socket_full(new Set([...this.idsInLichessQueue,...ids]).size)){
         this.disconnect();
         this.connect();
         this.owner.updateStatus();
@@ -78,7 +73,7 @@ class LivePeer {
   }
   subscribe() {
     this.socket.send(JSON.stringify({t:'startWatching',d:this.ids.join(' ')}));
-    this.ids.forEach(id=>this.subscribedIds.add(id));
+    this.ids.forEach(id=>this.idsInLichessQueue.add(id));
   }
   connect() {
     if(this.stopped)return;
@@ -89,7 +84,7 @@ class LivePeer {
         this.clearTimers();
         this.connected=true;
         this.failures=0;
-        this.subscribedIds=new Set();
+        this.idsInLichessQueue=new Set();
         this.subscribe();
         this.ping();
         this.owner.updateStatus();

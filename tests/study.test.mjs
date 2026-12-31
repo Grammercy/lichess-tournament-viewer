@@ -136,7 +136,7 @@ test('filtered imports split only selected games into studies and retry only the
   try{
     const gameIds=Array.from({length:65},(_,index)=>String(index*2).padStart(8,'0'));
     const job=new StudyImportJob({tournament,name:'Player games',visibility:'private',expectedCount:140,gameIds});
-    gameIds.push('00000139'); // The running job keeps its original selection.
+    gameIds.push('00000139');
     await assert.rejects(job.run('token',new AbortController().signal,progress=>totals.push(progress.total)),/interrupted/);
     assert.equal(job.games.length,65);assert.equal(job.imported,2);
     assert.deepEqual(job.studies.map(study=>study.total),[64,1]);

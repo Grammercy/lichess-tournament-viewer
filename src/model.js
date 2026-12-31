@@ -3,7 +3,7 @@ import { defaultPosition, setupPosition } from 'chessops/variant';
 import { lichessRules } from 'chessops/compat';
 import { parseFen, makeFen } from 'chessops/fen';
 import { parseSan } from 'chessops/san';
-import { makeSquare, parseUci } from 'chessops/util';
+import { parseUci } from 'chessops/util';
 
 export function parseTournament(value) {
   const input=String(value??'').trim();
@@ -15,9 +15,6 @@ export function parseTournament(value) {
   return {type:match[1],id:match[2]};
 }
 export function isPlaying(game) { return ['created','started'].includes(game.status); }
-// Clock estimates can expire while a delayed update or increment is pending.
-// Only a result from Lichess can move a game out of Playing.
-export function isPlayingAt(game) { return isPlaying(game); }
 export function isTournamentFinished(info) { return info?.isFinished===true||info?.status==='finished'; }
 export function tournamentView(games, info, options) {
   const ranks=new Map();
@@ -38,8 +35,8 @@ export function currentSwissRoundGames(games, info) {
 export function resultOf(game) {return isPlaying(game)?'*':game.winner==='white'?'1–0':game.winner==='black'?'0–1':game.status==='aborted'?'Aborted':'½–½';}
 export function mergeGameData(previous, game) {
   const merged={...previous,...game,moves:game.moves??previous?.moves,clocks:game.clocks??previous?.clocks,opening:game.opening??previous?.opening};
-  // A delayed export must not undo an already streamed result or position.
-  if(previous&&!isPlaying(previous)&&isPlaying(game)){merged.status=previous.status;merged.winner=previous.winner;}
+  const exportIsBehindStream=previous&&!isPlaying(previous)&&isPlaying(game);
+  if(exportIsBehindStream){merged.status=previous.status;merged.winner=previous.winner;}
   if(!isPlaying(game)&&typeof game.moves==='string')delete merged.live;
   return merged;
 }
@@ -92,4 +89,3 @@ export function clockValues(game, position, now=performance.now()) {
 export function formatClock(value) {
   return readText((ptr, len) => core.viewer_clock(Number.isFinite(value) ? value : NaN, ptr, len));
 }
-export function squareName(index){return makeSquare(index);}
