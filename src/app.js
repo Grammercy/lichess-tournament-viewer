@@ -35,7 +35,7 @@ function lastMoveLabel(game,pos){
   if(game.live)return (game.live.uci??'').replace(/^([a-h][1-8])([a-h][1-8])(.*)$/,'$1–$2$3')||'—';
   return pos?.moves?.length?`${Math.ceil(pos.moves.length/2)}. ${pos.moves.at(-1)}`:'—';
 }
-function cardHtml(game,index,detail=false){
+function cardHtml(game,detail=false){
   const moves=(game.moves??'').trim().split(/\s+/).filter(Boolean);
   const firstTurn=game.initialFen?.split(' ')[1]==='b'?1:0;
   const pos=detail?positionFor(game):(game.live||typeof game.moves==='string'?{moves,turn:game.live?.turn??((moves.length+firstTurn)%2?'black':'white')}:null);
@@ -54,7 +54,7 @@ function cardHtml(game,index,detail=false){
     opening:game.opening?.name??'', variant:prettyVariant(game.variant), last:lastMoveLabel(game,pos),
     board:detail?boardHtml(pos,flipped):'',
     label:`View ${game.players?.white?.user?.name??'White'} versus ${game.players?.black?.user?.name??'Black'}`,
-    number:`<span class="game-number">${detail?'':`#${index+1}`}</span>`,
+    number:'',
   });
 }
 function paintGameTabUnderline(){
@@ -112,7 +112,7 @@ function updateSlotCard(slot,game,index,force=false){
   const drawn=Boolean(slot.transition||slot.card?.querySelector('.board,.position-error'));
   if(slot.card)boardObserver.unobserve(slot.card);
   if(game){
-    const template=document.createElement('template');template.innerHTML=cardHtml(game,index);
+    const template=document.createElement('template');template.innerHTML=cardHtml(game);
     const card=template.content.firstElementChild;
     if(drawn)card.querySelector('.board-button').innerHTML=boardHtml(positionFor(game),state.flipped.has(game.id));
     slot.card=card;
@@ -195,7 +195,7 @@ function render(){
   const loaded=Boolean(state.tournament)||state.pendingLoad;
   document.querySelector('.app-shell').classList.toggle('awaiting-tournament',!loaded);
   $('no-tournament').hidden=loaded;
-  for(const id of ['tournament-panel','standings-panel','page-heading','summary-strip','toolbar','main-footer'])$(id).hidden=!loaded||state.pendingLoad;
+  for(const id of ['tournament-panel','standings-panel','page-heading','summary-strip','toolbar'])$(id).hidden=!loaded||state.pendingLoad;
   document.querySelectorAll('[data-filter]').forEach(tab=>{const active=tab.dataset.filter===state.filter;tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));});
   document.querySelectorAll('#standings [data-player]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.player===state.player)));
   const swiss=state.tournament?.type==='swiss';
@@ -225,7 +225,6 @@ function render(){
   $('game-grid').setAttribute('aria-busy',String(showLoading));
   $('empty-state').hidden=!showEmpty;
   $('empty-title').textContent=state.loading?'Loading games…':state.games.size?'No matching games':'No games yet';
-  $('visible-caption').textContent=visible.length===all.length?`${all.length.toLocaleString()} games`:`${visible.length.toLocaleString()} of ${all.length.toLocaleString()} games`;
   if(state.selected&&$('game-dialog').open)renderDialog();
 }
 function queueRender(){if(state.renderTimer===null)state.renderTimer=requestAnimationFrame(()=>{state.renderTimer=null;render();});}
@@ -358,7 +357,7 @@ async function updateTournament(){
   }catch(error){failed=true;state.loading=false;if(state.controller===controller){if(refreshActive)state.refreshActiveGames=true;if(requested)state.discoveryRequested=true;}if(!controller.signal.aborted)handleError(error);}
   finally{if(state.controller===controller){state.busy=false;$('refresh-button').disabled=false;if(!failed){if(state.refreshActiveGames)scheduleUpdates(0);else if(state.discoveryRequested)requestPairingDiscovery();}}}
 }
-function renderDialog(){const g=state.games.get(state.selected);if(!g)return;const white=g.players.white.user?.name??'White',black=g.players.black.user?.name??'Black';$('dialog-title').textContent=`${white} – ${black}`;$('dialog-content').innerHTML=cardHtml(g,0,true)+`<p class="dialog-note">${isPlaying(g)?'Moves and clocks update live.':'Game finished.'}</p><a class="dialog-link" href="https://lichess.org/${esc(g.id)}" target="_blank" rel="noopener">View on Lichess</a>`;}
+function renderDialog(){const g=state.games.get(state.selected);if(!g)return;const white=g.players.white.user?.name??'White',black=g.players.black.user?.name??'Black';$('dialog-title').textContent=`${white} – ${black}`;$('dialog-content').innerHTML=cardHtml(g,true)+`<p class="dialog-note">${isPlaying(g)?'Moves and clocks update live.':'Game finished.'}</p><a class="dialog-link" href="https://lichess.org/${esc(g.id)}" target="_blank" rel="noopener">View on Lichess</a>`;}
 document.addEventListener('click',event=>{const flip=event.target.closest('[data-flip]');if(flip){const id=flip.dataset.flip;state.flipped.has(id)?state.flipped.delete(id):state.flipped.add(id);render();return;}const open=event.target.closest('[data-open]');if(open){state.selected=open.dataset.open;renderDialog();$('game-dialog').showModal();}});
 $('close-dialog').addEventListener('click',()=>$('game-dialog').close());
 $('game-dialog').addEventListener('click',e=>{if(e.target===$('game-dialog')){$('game-dialog').close();}});
