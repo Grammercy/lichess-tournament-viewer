@@ -1,3 +1,4 @@
+import { core, readText, withText, validId, orderedGames } from './blood.js';
 import { defaultPosition, setupPosition } from 'chessops/variant';
 import { lichessRules } from 'chessops/compat';
 import { parseFen, makeFen } from 'chessops/fen';
@@ -6,7 +7,7 @@ import { makeSquare, parseUci } from 'chessops/util';
 
 export function parseTournament(value) {
   const input=String(value??'').trim();
-  if(/^[a-zA-Z0-9]{8}$/.test(input)) return {id:input,type:'tournament'};
+  if(validId(input)) return {id:input,type:'tournament'};
   let url; try {url=new URL(/^https?:\/\//i.test(input)?input:`https://${input}`);} catch {throw new Error('Enter a Lichess tournament link or 8-character ID.');}
   if(!['lichess.org','www.lichess.org'].includes(url.hostname)||!['http:','https:'].includes(url.protocol)) throw new Error('Enter a link from lichess.org.');
   const match=url.pathname.match(/^\/(tournament|swiss)\/([a-zA-Z0-9]{8})\/?$/);
@@ -18,40 +19,21 @@ export function isPlaying(game) { return ['created','started'].includes(game.sta
 // Only a result from Lichess can move a game out of Playing.
 export function isPlayingAt(game) { return isPlaying(game); }
 export function isTournamentFinished(info) { return info?.isFinished===true||info?.status==='finished'; }
-export function orderTournamentGames(games, info, {playingFirst=false}={}) {
+export function tournamentView(games, info, options) {
   const ranks=new Map();
   for(const player of info?.rankingPlayers??info?.standing?.players??info?.podium??[]){
     const name=player.username??player.id??player.name??player.user?.id??player.user?.name;
     if(name&&Number.isInteger(player.rank)&&player.rank>0)ranks.set(name.toLowerCase(),player.rank);
   }
-  const playerRank=player=>ranks.get((player?.user?.id??player?.user?.name??player?.name??'').toLowerCase())??Number.MAX_SAFE_INTEGER;
-  const bestRank=game=>Math.min(playerRank(game.players?.white),playerRank(game.players?.black));
-  return [...games].sort((a,b)=>(playingFirst?Number(isPlaying(b))-Number(isPlaying(a)):0)
-    ||bestRank(a)-bestRank(b)
-    ||Number(isPlaying(b))-Number(isPlaying(a))
-    ||(b.createdAt??0)-(a.createdAt??0)||a.id.localeCompare(b.id));
+  return orderedGames(games, ranks, isPlaying, {
+    ...options, swiss: options.swiss ? (info?.round === 0 ? -1 : 1) : 0,
+  });
+}
+export function orderTournamentGames(games, info, {playingFirst=false}={}) {
+  return tournamentView(games, info, {playingFirst}).all;
 }
 export function currentSwissRoundGames(games, info) {
-  const chronological=[...games].sort((a,b)=>(a.createdAt??0)-(b.createdAt??0)||a.id.localeCompare(b.id));
-  if(info?.round===0)return [];
-  // Swiss exports omit round numbers. Each round pairs a player only once,
-  // and the next round starts after the preceding games have ended.
-  let round=[],players=new Set(),end=0,ongoing=false;
-  for(const game of chronological){
-    const names=['white','black'].map(color=>{
-      const player=game.players?.[color];
-      return (player?.user?.id??player?.user?.name??player?.name??'').toLowerCase();
-    }).filter(Boolean);
-    if(names.some(name=>players.has(name))||(!ongoing&&end>0&&game.createdAt>end)){
-      round=[];players.clear();end=0;ongoing=false;
-    }
-    round.push(game);names.forEach(name=>players.add(name));
-    ongoing ||= isPlaying(game);
-    // Unplayed games can have a lastMoveAt equal to their creation time.
-    // They cannot establish when a round's games stopped overlapping.
-    if(!['aborted','noStart'].includes(game.status)&&game.lastMoveAt>game.createdAt)end=Math.max(end,game.lastMoveAt);
-  }
-  return round;
+  return tournamentView(games, info, {swiss:true}).round;
 }
 export function resultOf(game) {return isPlaying(game)?'*':game.winner==='white'?'1–0':game.winner==='black'?'0–1':game.status==='aborted'?'Aborted':'½–½';}
 export function mergeGameData(previous, game) {
@@ -93,9 +75,10 @@ export function clockValues(game, position, now=performance.now()) {
   if(game.live) {
     const values={...game.live.clocks};
     const color=game.live.turn;
-    // Match Lichess's mini-game clocks, including the opening clock pause.
-    const running=color==='white'?!game.live.fen.includes('PPPPPPPP/RNBQKBNR'):!game.live.fen.startsWith('rnbqkbnr/pppppppp');
-    if(isPlaying(game)&&running&&Number.isFinite(values[color]))values[color]-=Math.max(0,now-game.live.receivedAt)/1000;
+    if (isPlaying(game) && Number.isFinite(values[color])) {
+      values[color] = withText(game.live.fen, (ptr, len) =>
+        core.viewer_remaining(values[color], now - game.live.receivedAt, color === 'white', ptr, len));
+    }
     return values;
   }
   if(typeof game.moves!=='string'&&!game.clocks?.length)return {white:undefined,black:undefined};
@@ -106,5 +89,7 @@ export function clockValues(game, position, now=performance.now()) {
   for(let i=Math.max(0,clocks.length-2);i<clocks.length;i++) values[(i+offset)%2?'black':'white']=clocks[i]/100;
   return values;
 }
-export function formatClock(value){if(!Number.isFinite(value))return '—';const sec=Math.max(0,Math.ceil(value));return `${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`;}
+export function formatClock(value) {
+  return readText((ptr, len) => core.viewer_clock(Number.isFinite(value) ? value : NaN, ptr, len));
+}
 export function squareName(index){return makeSquare(index);}

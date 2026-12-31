@@ -9,6 +9,7 @@ on:
       - 'worker/**'
       - 'scripts/**'
       - 'tests/**'
+      - 'package.blood'
       - 'package.json'
       - 'package-lock.json'
       - '.openai/hosting.json'
@@ -31,8 +32,18 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Install Blood and WebAssembly linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o blood.tar.gz
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: npm ci
-      - run: npm run build
+      - run: blood test
+      - run: blood lint
       - run: npm test
       - run: npm run validate
       - run: npm run build:pages

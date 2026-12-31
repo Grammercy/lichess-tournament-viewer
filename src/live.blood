@@ -1,0 +1,119 @@
+namespace viewer
+
+const SOCKET_SIZE: u64 = 16
+
+@derive(std.Json)
+struct Subscriptions {
+    ids: Vec<str>
+    peers: Vec<Vec<str>>
+}
+
+fn distribute(subscriptions: Subscriptions) -> Vec<Vec<str>> {
+    let pending = Set.new<str>()
+    for id in subscriptions.ids { pending.insert(id.clone()) }
+    let groups = Vec.new<Vec<str>>()
+    for peer in subscriptions.peers {
+        let group = Vec.new<str>()
+        for id in peer {
+            if pending.remove(id) { group.push(id.clone()) }
+        }
+        groups.push(move group)
+    }
+    let index = 0u64
+    for id in subscriptions.ids {
+        if !pending.contains(id) { continue }
+        while index < groups.len() && groups[index].len() == SOCKET_SIZE { index += 1 }
+        if index == groups.len() { groups.push(Vec.new<str>()) }
+        groups[index].push(id.clone())
+    }
+    groups
+}
+
+@export("viewer_subscriptions")
+pub fn subscriptions(input: [u8], mut output: [u8]) -> u32 {
+    let request = try { std.json.decode<Subscriptions>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(distribute(request)))
+}
+
+@export("viewer_socket_full")
+pub fn socket_full(count: u32) -> i32 {
+    if count.to_u64() > SOCKET_SIZE { 1 } else { 0 }
+}
+
+@export("viewer_backoff")
+pub fn backoff(failures: i32, pairing: i32) -> i32 {
+    let delay: i32 = if pairing != 0 { 5000 } else { 3500 }
+    let limit: i32 = if pairing != 0 { 60000 } else { 30000 }
+    let attempt = 1i32
+    while attempt < failures && delay < limit {
+        delay *= 2
+        attempt += 1
+    }
+    std.num.min(delay, limit)
+}
+
+@derive(std.Json)
+struct Refresh {
+    active: Vec<str>
+    pending: Vec<str>
+    selected: str
+}
+
+fn history(request: Refresh) -> Vec<str> {
+    let active = Set.new<str>()
+    for id in request.active { active.insert(id.clone()) }
+    let ids = Vec.new<str>()
+    if request.pending.contains(request.selected) && !active.contains(request.selected) {
+        ids.push(request.selected.clone())
+    }
+    for id in request.pending {
+        if ids.len() == 32 { break }
+        if id != request.selected && !active.contains(id) { ids.push(id.clone()) }
+    }
+    ids
+}
+
+@export("viewer_history")
+pub fn refresh_history(input: [u8], mut output: [u8]) -> u32 {
+    let request = try { std.json.decode<Refresh>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, std.json.encode(history(request)))
+}
+
+@export("viewer_discover")
+pub fn discover(requested: i32, elapsed: f64, empty: i32, finished: i32, arena: i32, changed: i32) -> i32 {
+    if requested != 0 || empty != 0 { return 1 }
+    if finished != 0 || elapsed < 30000.0 { return 0 }
+    if arena != 0 || changed != 0 || elapsed >= 120000.0 { 1 } else { 0 }
+}
+
+@export("viewer_refresh")
+pub fn refresh(force: i32, finished: i32, elapsed: f64) -> i32 {
+    if force != 0 || finished != 0 || elapsed >= 30000.0 { 1 } else { 0 }
+}
+
+test "replacing a board keeps ongoing games on their original sockets" {
+    let plan = distribute(Subscriptions {
+        ids: ["a", "b", "c"], peers: [["old", "b"], ["a"]]
+    })
+    assert plan.len() == 2
+    assert plan[0].len() == 2
+    assert plan[0][0] == "b"
+    assert plan[0][1] == "c"
+    assert plan[1][0] == "a"
+}
+
+test "the selected game gets history priority unless already refreshing" {
+    let ids = history(Refresh {
+        active: ["b"], pending: ["a", "b", "c"], selected: "c"
+    })
+    assert ids.len() == 2
+    assert ids[0] == "c"
+    assert ids[1] == "a"
+    let active = history(Refresh {
+        active: ["c"], pending: ["a", "c"], selected: "c"
+    })
+    assert active.len() == 1
+    assert active[0] == "a"
+}

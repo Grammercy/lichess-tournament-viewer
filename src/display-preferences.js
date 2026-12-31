@@ -1,3 +1,4 @@
+import { core, query, renderText } from './blood.js';
 import { boards2d, boards3d, pieces2d, pieces3d } from './lichess-themes.js';
 
 export { boards2d, boards3d, pieces2d, pieces3d };
@@ -34,10 +35,11 @@ export function normalizePreferences(saved) {
     board2d: boards2d.map(x => x.id), board3d: boards3d.map(x => x.id),
     piece2d: pieces2d.map(x => x.id), piece3d: pieces3d.map(x => x.id),
   })) if (values.includes(saved[key])) result[key] = saved[key];
-  for (const [key, min, max] of [
-    ['opacity', 5, 100], ['roundness', 0, 15], ['boardOpacity', 0, 100],
-    ['brightness', 20, 140], ['contrast', 40, 200], ['hue', 0, 360],
-  ]) if (Number.isFinite(saved[key])) result[key] = Math.round(Math.max(min, Math.min(max, saved[key])));
+  const sliders = {};
+  for (const key of ['opacity', 'roundness', 'boardOpacity', 'brightness', 'contrast', 'hue']) {
+    sliders[key] = Number.isFinite(saved[key]) ? saved[key] : defaults[key];
+  }
+  Object.assign(result, query(core.viewer_display, sliders));
   for (const key of ['lightSquare', 'darkSquare']) {
     if (typeof saved[key] === 'string' && /^#[a-f\d]{6}$/i.test(saved[key])) result[key] = saved[key];
   }
@@ -103,13 +105,8 @@ export function pieceSet(preferences) {
 
 export function pieceUrl(set, code, dimension = '2d', flipped = false, preview = false) {
   if (!pieceCodes.includes(code)) throw new Error('Invalid piece');
-  if (dimension === '2d') {
-    if (set.id === 'cburnett') return `./pieces/${code}.svg`;
-    return `https://lichess1.org/assets/piece/${set.id}/${code}.${set.ext}`;
-  }
-  const role = { K: 'King', Q: 'Queen', R: 'Rook', B: 'Bishop', N: 'Knight', P: 'Pawn' }[code[1]];
-  const color = code[0] === 'w' ? 'White' : 'Black';
-  const suffix = preview && set.id === 'Staunton' && code === 'wN' ? '-Preview'
-    : set.flips && ['B', 'N'].includes(code[1]) && (flipped ? code[0] === 'w' : code[0] === 'b') ? '-Flipped' : '';
-  return `https://lichess1.org/assets/images/staunton/piece/${set.id}/${color}-${role}${suffix}.webp`;
+  return renderText(core.viewer_piece, {
+    set: set.id, ext: set.ext ?? '', code, flat: dimension === '2d',
+    flips: Boolean(set.flips), flipped, preview,
+  });
 }

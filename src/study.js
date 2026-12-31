@@ -1,8 +1,9 @@
+import { core, readText, validId } from './blood.js';
 import { PgnParser, makePgn } from 'chessops/pgn';
 import { tournamentPgn, ApiError } from './api.js';
 
 const authorizationKey='tv_study_authorization';
-export const studyChapterLimit=64;
+export const studyChapterLimit=core.viewer_chapters();
 
 export class StudyError extends ApiError {
   constructor(message,status=0,retryAfter=0,uncertain=false){
@@ -60,7 +61,7 @@ export async function completeStudyAuthorization(url,{storage=sessionStorage,onI
   let authorization;
   try {authorization=JSON.parse(storage.getItem(authorizationKey));storage.removeItem(authorizationKey);}
   catch {throw new StudyError('Could not restore Lichess sign-in. Start the import again.');}
-  if(!authorization||parameters.get('state')!==authorization.state||Date.now()-authorization.createdAt>600000){
+  if(!authorization||!core.viewer_authorized(parameters.get('state')===authorization.state,Date.now()-authorization.createdAt)){
     throw new StudyError('Could not verify Lichess sign-in. Start the import again.');
   }
   onIntent(authorization.intent);
@@ -82,9 +83,9 @@ export function splitTournamentPgn(pgn,expectedCount=0,gameIds=null){
   },()=>new Map());
   parser.parse(pgn);
   if(failure)throw failure;
-  if(!count)throw new StudyError('This tournament has no games to import.');
-  if(count<expectedCount||remaining?.size)throw new StudyError('Lichess returned an incomplete tournament export. Try again before creating studies.');
-  if(!games.length)throw new StudyError('No games match the current player filter.');
+  const error=JSON.parse(readText((ptr,len)=>
+    core.viewer_export_error(count,expectedCount,remaining?.size??0,games.length,ptr,len)));
+  if(error)throw new StudyError(error);
   return games;
 }
 
@@ -106,11 +107,10 @@ export class StudyImportJob {
     if(!this.games){
       progress('download');
       this.games=splitTournamentPgn(await tournamentPgn(this.tournament,signal),this.expectedCount,this.gameIds);
-      const count=Math.ceil(this.games.length/studyChapterLimit);
-      for(let index=0;index<count;index++){
-        const suffix=count>1?` (${index+1}/${count})`:'';
-        this.studies.push({id:null,name:this.name.slice(0,100-suffix.length)+suffix,imported:0,total:Math.min(studyChapterLimit,this.games.length-index*studyChapterLimit)});
-      }
+      const batches=JSON.parse(readText((ptr,len)=>core.viewer_studies(this.games.length,ptr,len)));
+      this.studies=batches.map(({suffix,total})=>({
+        id:null,name:this.name.slice(0,100-suffix.length)+suffix,imported:0,total,
+      }));
     }
     for(const [index,study] of this.studies.entries()){
       signal.throwIfAborted();
@@ -118,7 +118,7 @@ export class StudyImportJob {
       if(!study.id){
         progress('create');
         const data=await studyRequest('/api/study',token,{name:study.name,visibility:this.visibility,computer:'everyone',explorer:'everyone',cloneable:'everyone',shareable:'everyone',chat:'everyone',sticky:'false'},signal);
-        if(!/^[A-Za-z0-9]{8}$/.test(data.id??''))throw new StudyError('Lichess did not return a study link. Check your studies before starting another import.',0,0,true);
+        if(!validId(data.id??''))throw new StudyError('Lichess did not return a study link. Check your studies before starting another import.',0,0,true);
         study.id=data.id;
       }
       progress('import');

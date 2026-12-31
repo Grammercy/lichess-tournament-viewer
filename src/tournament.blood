@@ -1,0 +1,112 @@
+namespace viewer
+
+@export("viewer_id")
+pub fn valid_id(id: [u8]) -> i32 {
+    if id.len() != 8 { return 0 }
+    for c in id {
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { return 0 }
+    }
+    1
+}
+
+@derive(Copy)
+struct Game {
+    index: u64
+    white: u64
+    black: u64
+    rank: f64
+    created: f64
+    last_move: f64
+    playing: bool
+    unplayed: bool
+    matches: bool
+}
+
+fn order(a: Game, b: Game, playing_first: bool) -> Ordering {
+    if playing_first && a.playing != b.playing { return b.playing.cmp(a.playing) }
+    if a.rank < b.rank { return .Less }
+    if a.rank > b.rank { return .Greater }
+    if a.playing != b.playing { return b.playing.cmp(a.playing) }
+    if a.created > b.created { return .Less }
+    if a.created < b.created { return .Greater }
+    a.index.cmp(b.index)
+}
+
+fn chronological(a: Game, b: Game) -> Ordering {
+    if a.created < b.created { return .Less }
+    if a.created > b.created { return .Greater }
+    a.index.cmp(b.index)
+}
+
+fn round_start(games: Vec<Game>) -> u64 {
+    let players = Set.new<u64>()
+    let start = 0u64
+    let end: f64 = 0.0
+    let ongoing = false
+    for i in 0..games.len() {
+        let game = games[i]
+        if players.contains(game.white) || players.contains(game.black) ||
+            (!ongoing && end > 0.0 && game.created > end) {
+            start = i
+            players = Set.new<u64>()
+            end = 0.0
+            ongoing = false
+        }
+        if game.white != 0 { players.insert(game.white) }
+        if game.black != 0 { players.insert(game.black) }
+        ongoing = ongoing || game.playing
+        if !game.unplayed && game.last_move > game.created && game.last_move > end {
+            end = game.last_move
+        }
+    }
+    start
+}
+
+@export("viewer_order")
+pub fn game_order(mut rows: [f64], playing_first: i32, swiss: i32, tab: i32) -> u32 {
+    let games = Vec.new<Game>()
+    let count = rows.len() / 9
+    for i in 0..count {
+        let j = i * 9
+        games.push(Game {
+            index: i, white: rows[j].to_u64(), black: rows[j+1].to_u64(),
+            rank: std.num.min(rows[j+2], rows[j+3]),
+            created: rows[j+4], last_move: rows[j+5],
+            playing: rows[j+6] != 0.0, unplayed: rows[j+7] != 0.0,
+            matches: rows[j+8] != 0.0
+        })
+    }
+    let current = Set.new<u64>()
+    if swiss > 0 {
+        games.sort_by(chronological)
+        let start = round_start(games)
+        for i in start..count {
+            current.insert(games[i].index)
+            rows[i-start] = games[i].index.to_f64()
+        }
+    }
+    games.sort_by(|a, b| order(a, b, playing_first != 0))
+    for i in 0..count {
+        let game = games[i]
+        let in_play = if swiss == 0 { game.playing } else { current.contains(game.index) }
+        let visible = tab == 0 || (tab == 1 && in_play) || (tab == 2 && !game.playing)
+        rows[count + i] = game.index.to_f64()
+        rows[2 * count + i] = if !game.matches { 0.0 } else if visible { 2.0 } else { 1.0 }
+    }
+    current.len().to_u32()
+}
+
+test "a repeated player starts a Swiss round even if a previous game still looks live" {
+    let first = Game {
+        index: 0, white: 1, black: 2, rank: 1.0, created: 5.0, last_move: 10.0,
+        playing: true, unplayed: false, matches: true
+    }
+    let next = first
+    next.index = 1
+    next.white = 3
+    next.black = 1
+    next.created = 15.0
+    assert round_start([first, next]) == 1
+    next.black = 4
+    assert round_start([first, next]) == 0
+}

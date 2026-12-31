@@ -1,0 +1,67 @@
+namespace viewer
+
+@derive(std.Json)
+struct Piece {
+    set: str
+    code: str
+    ext: str
+    flat: bool
+    flips: bool
+    flipped: bool
+    preview: bool
+}
+
+fn piece_url(piece: Piece) -> str {
+    let code = piece.code
+    let id = piece.set
+    if piece.flat {
+        if id == "cburnett" { return "./pieces/$code.svg" }
+        return "https://lichess1.org/assets/piece/$id/$code.${piece.ext}"
+    }
+    let role = match code[1..2] {
+        "K" => "King", "Q" => "Queen", "R" => "Rook",
+        "B" => "Bishop", "N" => "Knight", _ => "Pawn"
+    }
+    let white = code.starts_with("w")
+    let color = if white { "White" } else { "Black" }
+    let suffix = if piece.preview && id == "Staunton" && code == "wN" { "-Preview" }
+        else if piece.flips && (role == "Bishop" || role == "Knight") && white == piece.flipped { "-Flipped" }
+        else { "" }
+    "https://lichess1.org/assets/images/staunton/piece/$id/$color-$role$suffix.webp"
+}
+
+@export("viewer_piece")
+pub fn piece_asset(input: [u8], mut output: [u8]) -> u32 {
+    let piece = try { std.json.decode<Piece>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, piece_url(piece))
+}
+
+@derive(std.Json, Copy)
+struct Display {
+    opacity: f64
+    roundness: f64
+    boardOpacity: f64
+    brightness: f64
+    contrast: f64
+    hue: f64
+}
+
+fn slider(value: f64, low: f64, high: f64) -> f64 {
+    (std.num.clamp(value, low, high) + 0.5).floor()
+}
+
+@export("viewer_display")
+pub fn normalize(input: [u8], mut output: [u8]) -> u32 {
+    let prefs = try { std.json.decode<Display>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    let result = Display {
+        opacity: slider(prefs.opacity, 5.0, 100.0),
+        roundness: slider(prefs.roundness, 0.0, 15.0),
+        boardOpacity: slider(prefs.boardOpacity, 0.0, 100.0),
+        brightness: slider(prefs.brightness, 20.0, 140.0),
+        contrast: slider(prefs.contrast, 40.0, 200.0),
+        hue: slider(prefs.hue, 0.0, 360.0)
+    }
+    write_text(mut output, std.json.encode(result))
+}

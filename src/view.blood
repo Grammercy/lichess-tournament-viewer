@@ -1,0 +1,93 @@
+namespace viewer
+
+@derive(std.Json, Copy)
+struct GridChange {
+    tournament: bool
+    search: bool
+    player: bool
+    filter: bool
+    pending: bool
+    hidden: bool
+    reduced: bool
+    loading: bool
+}
+
+@derive(std.Json, Copy)
+struct Transition {
+    reset: bool
+    selectionChanged: bool
+    animate: bool
+    hold: bool
+}
+
+@export("viewer_transition")
+pub fn transition(input: [u8], mut output: [u8]) -> u32 {
+    let change = try { std.json.decode<GridChange>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    let reset = change.tournament || (change.search && !change.player) || change.pending || change.hidden
+    let selection = change.filter || change.player
+    let plan = Transition {
+        reset: reset, selectionChanged: selection,
+        animate: !reset && !change.loading && !change.reduced,
+        hold: !reset && !selection && !change.loading
+    }
+    write_text(mut output, std.json.encode(plan))
+}
+
+@derive(std.Json)
+struct View {
+    loaded: bool
+    pending: bool
+    loading: bool
+    complete: bool
+    filter: str
+    finished: bool
+    active: u32
+    visible: u32
+    transitioning: bool
+    swiss: bool
+}
+
+@derive(std.Json, Copy)
+struct Panels {
+    showLoading: bool
+    showTournamentOver: bool
+    showEmpty: bool
+}
+
+@export("viewer_panels")
+pub fn panels(input: [u8], mut output: [u8]) -> u32 {
+    let page = try { std.json.decode<View>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    let loading = page.loading && (page.pending || page.visible == 0)
+    let over = page.loaded && !page.pending && !page.loading && page.complete &&
+        page.filter == "playing" && page.finished && page.active == 0 && !page.transitioning && !page.swiss
+    let empty = page.loaded && page.visible == 0 && !page.transitioning && !loading && !over
+    write_text(mut output, std.json.encode(Panels {
+        showLoading: loading, showTournamentOver: over, showEmpty: empty
+    }))
+}
+
+@derive(std.Json)
+struct Standing {
+    player: str
+    name: str
+    title: str
+    score: str
+    selected: bool
+}
+
+@export("viewer_standings")
+pub fn standings(input: [u8], mut output: [u8]) -> u32 {
+    let players = try { std.json.decode<Vec<Standing>>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    let html = ""
+    for player in players {
+        let name = escape(player.name)
+        html.push("<li><button class=\"standing-player\" type=\"button\" data-player=\"${escape(player.player)}\" data-player-name=\"$name\"")
+        html.push(" aria-label=\"Show games by $name\" aria-controls=\"game-grid\" aria-pressed=\"${player.selected}\">")
+        if !player.title.is_empty() { html.push("<span class=\"player-title\">${escape(player.title)}</span>") }
+        html.push("<span class=\"standing-name\">$name</span><span class=\"standing-points\">${escape(player.score)}</span></button></li>")
+    }
+    write_text(mut output, html)
+}

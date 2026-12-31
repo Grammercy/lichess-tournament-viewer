@@ -1,3 +1,4 @@
+import * as blood from '../src/blood.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ function harness({finished=true,authorization=null,initialGames=[]}={}){
   const element=()=>({value:'',hidden:false,disabled:false,open:false,dataset:{},listeners:new Map(),classList:{toggle(){}},style:{setProperty(){}},addEventListener(name,callback){this.listeners.set(name,callback);},setAttribute(){},close(){this.open=false;}});
   const document={hidden:false,getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id);},querySelector:()=>element(),querySelectorAll:()=>[],addEventListener(name,callback){events.set(name,callback);}};
   const context=vm.createContext({
-    ...model,document,URL,URLSearchParams,AbortController,
+    ...blood,...model,document,URL,URLSearchParams,AbortController,
     performance:{now:()=>now},Date:class extends Date{static now(){return now;}},
     location:{href:'http://localhost/',search:''},history:{replaceState(){}},
     window:{addEventListener(){}},IntersectionObserver:class{observe(){}unobserve(){}},
@@ -287,4 +288,15 @@ test('periodic result reconciliation exports stale boards and skips games with f
   await h.updateTournament();
   assert.deepEqual(h.exports,[['stale001','export01']]);
   assert.equal(model.isPlaying(h.state.games.get('fresh001')),true);
+});
+
+test('cards preserve Unicode and escape player names and long opening labels',()=>{
+  const h=harness();
+  const g=game('utf8card');
+  g.players.white.user.name='Zoë <王> & "♞"';
+  g.opening={name:'Réti & '.repeat(500)};
+  const html=h.cardHtml(g,0);
+  assert.ok(html.includes('Zoë &lt;王&gt; &amp; &quot;♞&quot;'));
+  assert.ok(html.includes('Réti &amp; '.repeat(500)));
+  assert.ok(html.endsWith('</article>'));
 });

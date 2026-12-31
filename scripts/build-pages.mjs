@@ -1,3 +1,4 @@
+import './blood.mjs';
 import { build } from 'esbuild';
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 

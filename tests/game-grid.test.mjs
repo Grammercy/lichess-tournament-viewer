@@ -1,3 +1,4 @@
+import { core, query } from '../src/blood.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ function harness(){
   let reducedMotion=false;
   const state={tournament:{type:'tournament',id:'testtour'},filter:'all',search:'',player:null,games:new Map(games.map(game=>[game.id,game])),flipped:new Set(),playingIds:new Set(),loading:false,pendingLoad:false};
   const context=vm.createContext({
-    state,document,isPlaying,performance:{now:()=>now},window:{matchMedia:()=>({matches:reducedMotion})},
+    core,query,state,document,isPlaying,performance:{now:()=>now},window:{matchMedia:()=>({matches:reducedMotion})},
     setTimeout(fn,delay){const id=++timerId;timers.set(id,{fn,at:now+delay});return id;},clearTimeout(id){timers.delete(id);},
     $:()=>grid,cardHtml:game=>game.id,boardHtml:()=>'',positionFor:()=>null,
     boardObserver:{observe(){},unobserve(){}},queueRender(){queuedRenders++;},

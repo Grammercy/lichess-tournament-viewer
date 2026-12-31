@@ -1,0 +1,25 @@
+namespace viewer
+
+@export("viewer_spring")
+pub fn advance(mut values: [f64], milliseconds: f64) -> i32 {
+    let elapsed = std.num.clamp(milliseconds / 1000.0, 0.0, 0.064)
+    let steps = std.num.max(1.0, (elapsed * 120.0).ceil())
+    let dt = elapsed / steps
+    let settled = 1i32
+    for i in 0u64..3 {
+        let stiffness: f64 = if i == 2 { 500.0 } else { 440.0 }
+        let damping: f64 = if i == 2 { 18.0 } else { 26.0 }
+        let tolerance: f64 = if i == 2 { 0.0005 } else { 0.05 }
+        let position = values[i]
+        let velocity = values[i+3]
+        let target = values[i+6]
+        for step in 0..steps.to_u64() {
+            velocity += ((target - position) * stiffness - velocity * damping) * dt
+            position += velocity * dt
+        }
+        values[i] = position
+        values[i+3] = velocity
+        if (target-position).abs() >= tolerance || velocity.abs() >= tolerance * 10.0 { settled = 0 }
+    }
+    settled
+}

@@ -28,7 +28,9 @@ A cookie notice offers “Save my preferences” or “Use without saving.” Di
 
 ## Run locally
 
-Requires Node.js 22 or newer.
+Install Node.js 22 or newer, [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22), and LLVM’s `wasm-ld` linker. The build looks for `$BLOOD`, then `~/.blood/bin/blood`, then `blood` on your PATH.
+
+Blood compiles the tournament rules, board and card markup, display calculations, live update policies, and study batching to WebAssembly. Both builds embed that module in `app.js`. JavaScript handles the DOM, browser storage, network requests, and chessops integration. The Worker proxy also runs in JavaScript.
 
 ```sh
 npm install
@@ -38,7 +40,7 @@ npm run dev
 Open `http://127.0.0.1:4173`. The local server watches source files; reload the browser after edits.
 
 ```sh
-npm run build
+blood test
 npm test
 npm run validate
 ```

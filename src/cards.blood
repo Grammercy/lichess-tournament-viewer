@@ -1,0 +1,123 @@
+namespace viewer
+
+@derive(std.Json)
+struct Player {
+    name: str
+    title: str
+    rating: str
+    clock: str
+    low: bool
+    percent: str
+}
+
+@derive(std.Json)
+struct Card {
+    id: str
+    white: Player
+    black: Player
+    playing: bool
+    live: bool
+    winner: str
+    status: str
+    turn: str
+    flipped: bool
+    opening: str
+    variant: str
+    last: str
+    board: str
+    label: str
+    number: str
+}
+
+fn escape(value: str) -> str {
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+fn player_row(card: Card, player: Player, color: str) -> str {
+    let won = !card.playing && card.winner == color
+    let name = escape(player.name)
+    let html = "<div class=\"player-row"
+    if won { html.push(" winner") }
+    html.push("\"><span class=\"player-symbol $color\"></span>")
+    if !player.title.is_empty() {
+        html.push("<span class=\"player-title\">${escape(player.title)}</span>")
+    }
+    html.push("<span class=\"player-name\" title=\"$name\">$name</span>")
+    if won { html.push("<span class=\"winner-badge\">Won</span>") }
+    html.push("<span class=\"rating\">${escape(player.rating)}</span><span class=\"player-clock")
+    if card.playing && card.turn == color { html.push(" to-move") }
+    if card.playing && player.low { html.push(" low") }
+    let title = if card.live { "Live clock" } else { "Clock at last available move" }
+    html.push("\" data-clock-game=\"${escape(card.id)}\" data-clock-color=\"$color\" title=\"$title\">${player.clock}</span></div>")
+    html
+}
+
+fn clock_bar(player: Player, color: str) -> str {
+    "<div class=\"clock-bar\" data-clock-color=\"$color\" style=\"--clock-percent:${player.percent}%\" aria-hidden=\"true\"></div>"
+}
+
+fn score(winner: str, status: str) -> str {
+    if winner == "white" { return "1–0" }
+    if winner == "black" { return "0–1" }
+    if status == "aborted" { return "Aborted" }
+    "½–½"
+}
+
+fn result(card: Card) -> str {
+    let label = if card.winner == "white" { "White won" }
+        else if card.winner == "black" { "Black won" }
+        else if card.status == "aborted" { "Aborted" }
+        else if card.status == "noStart" { "Not played" }
+        else { "Draw" }
+    let html = "<span class=\"game-state\"><span class=\"result-summary\">$label</span>"
+    if !card.winner.is_empty() || (card.status != "aborted" && card.status != "noStart") {
+        html.push("<span class=\"result-label\">${score(card.winner, card.status)}</span>")
+    }
+    html.push("</span>")
+    html
+}
+
+fn card_html(card: Card) -> str {
+    let id = escape(card.id)
+    let html = "<article class=\"game-card"
+    if !card.playing { html.push(" completed") }
+    html.push("\" data-game-id=\"$id\">")
+    if !card.number.is_empty() || !card.playing {
+        html.push("<div class=\"game-topline\">")
+        html.push(card.number)
+        if !card.playing { html.push(result(card)) }
+        html.push("</div>")
+    }
+    if card.flipped {
+        html.push(player_row(card, card.white, "white"))
+        html.push(clock_bar(card.white, "white"))
+    } else {
+        html.push(player_row(card, card.black, "black"))
+        html.push(clock_bar(card.black, "black"))
+    }
+    if card.board.is_empty() {
+        html.push("<button class=\"board-button\" data-open=\"$id\" aria-label=\"${escape(card.label)}\"><div class=\"board-placeholder\"></div></button>")
+    } else { html.push(card.board) }
+    if card.flipped {
+        html.push(clock_bar(card.black, "black"))
+        html.push(player_row(card, card.black, "black"))
+    } else {
+        html.push(clock_bar(card.white, "white"))
+        html.push(player_row(card, card.white, "white"))
+    }
+    let opening = escape(card.opening)
+    let caption = if card.opening.is_empty() { escape(card.variant) } else { opening.clone() }
+    html.push("<div class=\"game-bottomline\"><span class=\"opening-name\" title=\"$opening\">$caption</span>")
+    html.push("<div class=\"game-bottom-actions\"><span>${escape(card.last)}</span>")
+    html.push("<button class=\"flip-button\" data-flip=\"$id\" aria-label=\"Flip board\" title=\"Flip board\">")
+    html.push(r#"<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 7 3-3 3 3M7 4v13m13 0-3 3-3-3m3 3V7"/></svg></button></div></div></article>"#)
+    html
+}
+
+@export("viewer_card")
+pub fn render_card(input: [u8], mut output: [u8]) -> u32 {
+    let card = try { std.json.decode<Card>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    write_text(mut output, card_html(card))
+}

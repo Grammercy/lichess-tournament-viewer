@@ -1,0 +1,73 @@
+namespace viewer
+
+fn write_text(mut output: [u8], text: str) -> u32 {
+    if text.len() <= output.len() {
+        std.slice.copy_bytes(mut output, std.bytes.of_str(text))
+    }
+    text.len().to_u32()
+}
+
+@derive(std.Json)
+struct Board {
+    squares: Vec<str>
+    flipped: bool
+    origin: i32
+    target: i32
+}
+
+fn board_html(board: Board) -> str {
+    let html = "<div class=\"board"
+    if board.flipped { html.push(" flipped") }
+    html.push("\" aria-hidden=\"true\">")
+    let files = "abcdefgh"
+    for row in 0u64..8 {
+        for col in 0u64..8 {
+            let rank = if board.flipped { row } else { 7 - row }
+            let file = if board.flipped { 7 - col } else { col }
+            let index = rank * 8 + file
+            html.push("<span class=\"square")
+            if (rank + file) % 2 == 0 { html.push(" dark") }
+            if index.to_i32() == board.origin || index.to_i32() == board.target { html.push(" last") }
+            html.push("\" style=\"--row:$row\">")
+            let piece = board.squares[index]
+            if !piece.is_empty() {
+                html.push("<span class=\"piece\" data-piece=\"$piece\" style=\"background-image:var(--piece-$piece)\"></span>")
+            }
+            if col == 0 { html.push("<span class=\"coordinate rank\">${rank + 1}</span>") }
+            if row == 7 { html.push("<span class=\"coordinate file\">${files[file..file+1]}</span>") }
+            html.push("</span>")
+        }
+    }
+    html.push("</div>")
+    html
+}
+
+@export("viewer_board")
+pub fn render_board(input: [u8], mut output: [u8]) -> u32 {
+    let board = try { std.json.decode<Board>(std.text.from_utf8_lossy(input))? }
+        catch { std.json.Bad { .. } => { return 0 } }
+    if board.squares.len() != 64 { return 0 }
+    write_text(mut output, board_html(board))
+}
+
+@export("viewer_clock")
+pub fn format_clock(value: f64, mut output: [u8]) -> u32 {
+    if !value.is_finite() { return write_text(mut output, "—") }
+    let seconds = std.num.max(0.0, value.ceil()).to_u64()
+    let pad = if seconds % 60 < 10 { "0" } else { "" }
+    write_text(mut output, "${seconds / 60}:$pad${seconds % 60}")
+}
+
+@export("viewer_percent")
+pub fn clock_percent(time: f64, initial: f64) -> f64 {
+    if !time.is_finite() || !initial.is_finite() || initial <= 0.0 { return 0.0 }
+    std.num.clamp(time / initial * 100.0, 0.0, 100.0)
+}
+
+@export("viewer_remaining")
+pub fn remaining(time: f64, elapsed: f64, white: i32, position: [u8]) -> f64 {
+    let fen = std.text.from_utf8_lossy(position)
+    let paused = if white != 0 { fen.contains("PPPPPPPP/RNBQKBNR") }
+                 else { fen.starts_with("rnbqkbnr/pppppppp") }
+    if paused { time } else { time - std.num.max(0.0, elapsed) / 1000.0 }
+}

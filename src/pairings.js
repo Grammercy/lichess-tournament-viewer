@@ -1,3 +1,4 @@
+import { core } from './blood.js';
 import { streamPlayerGames } from './api.js';
 
 // One public player stream announces starts/finishes, not moves. Larger
@@ -62,7 +63,7 @@ export class PairingStream {
     if(this.controller!==controller||controller.signal.aborted)return;
     this.controller=null;
     this.failures++;
-    this.retryAt=Math.max(this.retryAt,this.now()+Math.min(5000*2**(this.failures-1),60000));
+    this.retryAt=Math.max(this.retryAt,this.now()+core.viewer_backoff(this.failures,true));
     this.schedule(this.retryAt-this.now());
   }
 }

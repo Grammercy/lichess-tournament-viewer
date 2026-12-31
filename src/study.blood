@@ -1,0 +1,38 @@
+namespace viewer
+
+const CHAPTER_LIMIT: u32 = 64
+
+@export("viewer_chapters")
+pub fn chapter_limit() -> u32 { CHAPTER_LIMIT }
+
+@derive(std.Json)
+struct Batch {
+    suffix: str
+    total: u32
+}
+
+@export("viewer_studies")
+pub fn plan_studies(count: u32, mut output: [u8]) -> u32 {
+    let studies = Vec.new<Batch>()
+    let size = (count + CHAPTER_LIMIT - 1) / CHAPTER_LIMIT
+    for i in 0..size.to_u64() {
+        let suffix = if size > 1 { " (${i+1}/$size)" } else { "" }
+        let remaining = count - i.to_u32() * CHAPTER_LIMIT
+        studies.push(Batch { suffix: move suffix, total: std.num.min(remaining, CHAPTER_LIMIT) })
+    }
+    write_text(mut output, std.json.encode(studies))
+}
+
+@export("viewer_export_error")
+pub fn export_error(count: u32, expected: u32, missing: u32, selected: u32, mut output: [u8]) -> u32 {
+    let message = if count == 0 { "This tournament has no games to import." }
+        else if count < expected || missing > 0 { "Lichess returned an incomplete tournament export. Try again before creating studies." }
+        else if selected == 0 { "No games match the current player filter." }
+        else { "" }
+    write_text(mut output, std.json.encode(message))
+}
+
+@export("viewer_authorized")
+pub fn authorized(matches: i32, age: f64) -> i32 {
+    if matches != 0 && age <= 600000.0 { 1 } else { 0 }
+}

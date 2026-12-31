@@ -58,3 +58,12 @@ test('Swiss finds a new round even when its players had byes or the previous res
   assert.deepEqual(ids(currentSwissRoundGames([old,repeat],{round:2})),['repeat01']);
   assert.deepEqual(currentSwissRoundGames([],{round:0}),[]);
 });
+
+test('large tournament exports preserve game identity and tie breaks after memory growth',()=>{
+  const games=Array.from({length:12000},(_,i)=>game(String(i).padStart(8,'0'),'Leader','Last',i));
+  const ordered=orderTournamentGames(games,info);
+  assert.equal(ordered.length,games.length);
+  assert.ok(ordered.every((entry,index)=>entry===games[games.length-1-index]));
+  assert.deepEqual(currentSwissRoundGames(games,{round:3}),[games.at(-1)]);
+  assert.equal(orderTournamentGames([games[0]],info)[0],games[0]);
+});

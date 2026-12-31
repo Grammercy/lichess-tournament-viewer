@@ -1,4 +1,5 @@
-import { gamePosition, clockValues, formatClock, isPlaying, isPlayingAt, isTournamentFinished, resultOf, parseTournament, mergeGameData, withLivePosition, orderTournamentGames, currentSwissRoundGames } from './model.js';
+import { core, renderText, validId, advanceSpring, query } from './blood.js';
+import { gamePosition, clockValues, formatClock, isPlaying, isPlayingAt, isTournamentFinished, parseTournament, mergeGameData, withLivePosition, tournamentView } from './model.js';
 import { tournamentInfo, discoverTournamentGames, refreshGames } from './api.js';
 import { LiveGames } from './live.js';
 import { PairingStream } from './pairings.js';
@@ -25,25 +26,36 @@ let gridContext=null,resultHoldTimer=null;
 let gameTabIndicator=null;
 const gameTabMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const boardObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;const game=state.games.get(entry.target.dataset.gameId);if(game){const button=entry.target.querySelector('.board-button');if(button)button.innerHTML=boardHtml(positionFor(game),state.flipped.has(game.id));}boardObserver.unobserve(entry.target);}},{rootMargin:'500px'});
-const flipIcon='<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 7 3-3 3 3M7 4v13m13 0-3 3-3-3m3 3V7"/></svg>';
 function positionFor(game){if(!game.live&&typeof game.moves!=='string')return {pending:true};const old=state.positions.get(game.id);try{if(old&&old.sourceMoves===game.moves && old.sourceLive===game.live && old.initialFen===game.initialFen && old.variant===game.variant)return old;const pos=gamePosition(game,old);pos.sourceMoves=game.moves;pos.sourceLive=game.live;state.positions.set(game.id,pos);return pos;}catch{return null;}}
 function clockNow(){return live.status==='connected'?performance.now():state.clockPausedAt;}
-function clockPercent(game,time){const initial=game.clock?.initial??state.info?.clock?.limit;return Number.isFinite(time)&&Number.isFinite(initial)&&initial>0?Math.max(0,Math.min(100,time/initial*100)):0;}
-function clockBarHtml(game,color,pos){const time=clockValues(game,pos,clockNow())[color];return `<div class="clock-bar" data-clock-color="${color}" style="--clock-percent:${clockPercent(game,time)}%" aria-hidden="true"></div>`;}
-function playerHtml(game,color,pos){const player=game.players?.[color]??{};const name=player.user?.name??player.name??'Anonymous';const now=clockNow(),time=clockValues(game,pos,now)[color],playing=isPlayingAt(game,now),won=!playing&&game.winner===color;return `<div class="player-row${won?' winner':''}"><span class="player-symbol ${color}"></span>${player.user?.title?`<span class="player-title">${esc(player.user.title)}</span>`:''}<span class="player-name" title="${esc(name)}">${esc(name)}</span>${won?'<span class="winner-badge">Won</span>':''}<span class="rating">${esc(player.rating??'')}</span><span class="player-clock${playing&&pos?.turn===color?' to-move':''}${playing&&time<20?' low':''}" data-clock-game="${esc(game.id)}" data-clock-color="${color}" title="${game.live?'Live clock':'Clock at last available move'}">${formatClock(time)}</span></div>`;}
-function gameResultHtml(game){
-  const label=game.winner==='white'?'White won':game.winner==='black'?'Black won':game.status==='aborted'?'Aborted':game.status==='noStart'?'Not played':'Draw';
-  const score=!game.winner&&['aborted','noStart'].includes(game.status)?'':`<span class="result-label">${resultOf(game)}</span>`;
-  return `<span class="game-state"><span class="result-summary">${label}</span>${score}</span>`;
+function clockPercent(game,time){
+  return core.viewer_percent(time,game.clock?.initial??state.info?.clock?.limit);
 }
-function lastMoveLabel(game,pos){if(game.live)return esc((game.live.uci??'').replace(/^([a-h][1-8])([a-h][1-8])(.*)$/,'$1–$2$3'))||'—';return pos?.moves?.length?`${Math.ceil(pos.moves.length/2)}. ${esc(pos.moves.at(-1))}`:'—';}
+function lastMoveLabel(game,pos){
+  if(game.live)return (game.live.uci??'').replace(/^([a-h][1-8])([a-h][1-8])(.*)$/,'$1–$2$3')||'—';
+  return pos?.moves?.length?`${Math.ceil(pos.moves.length/2)}. ${pos.moves.at(-1)}`:'—';
+}
 function cardHtml(game,index,detail=false){
   const moves=(game.moves??'').trim().split(/\s+/).filter(Boolean);
   const firstTurn=game.initialFen?.split(' ')[1]==='b'?1:0;
   const pos=detail?positionFor(game):(game.live||typeof game.moves==='string'?{moves,turn:game.live?.turn??((moves.length+firstTurn)%2?'black':'white')}:null);
   const flipped=state.flipped.has(game.id),playing=isPlayingAt(game,clockNow());
-  const topColor=flipped?'white':'black',bottomColor=flipped?'black':'white';
-  return `<article class="game-card${playing?'':' completed'}" data-game-id="${esc(game.id)}"><div class="game-topline"><span class="game-number">${detail?'':`#${index+1}`}</span>${playing?'':gameResultHtml(game)}</div>${playerHtml(game,topColor,pos)}${clockBarHtml(game,topColor,pos)}${detail?boardHtml(pos,flipped):`<button class="board-button" data-open="${esc(game.id)}" aria-label="View ${esc(game.players?.white?.user?.name??'White')} versus ${esc(game.players?.black?.user?.name??'Black')}"><div class="board-placeholder"></div></button>`}${clockBarHtml(game,bottomColor,pos)}${playerHtml(game,bottomColor,pos)}<div class="game-bottomline"><span class="opening-name" title="${esc(game.opening?.name??'')}">${esc(game.opening?.name??prettyVariant(game.variant))}</span><div class="game-bottom-actions"><span>${lastMoveLabel(game,pos)}</span><button class="flip-button" data-flip="${esc(game.id)}" aria-label="Flip board" title="Flip board">${flipIcon}</button></div></div></article>`;
+  const clocks=clockValues(game,pos,clockNow());
+  function player(color){
+    const p=game.players?.[color], time=clocks[color];
+    return {
+      name:p?.user?.name??p?.name??'Anonymous', title:p?.user?.title??'', rating:String(p?.rating??''),
+      clock:formatClock(time), low:time<20, percent:String(clockPercent(game,time)),
+    };
+  }
+  return renderText(core.viewer_card,{
+    id:game.id, white:player('white'), black:player('black'), playing, live:Boolean(game.live),
+    winner:game.winner??'', status:game.status??'', turn:pos?.turn??'', flipped,
+    opening:game.opening?.name??'', variant:prettyVariant(game.variant), last:lastMoveLabel(game,pos),
+    board:detail?boardHtml(pos,flipped):'',
+    label:`View ${game.players?.white?.user?.name??'White'} versus ${game.players?.black?.user?.name??'Black'}`,
+    number:`<span class="game-number">${detail?'':`#${index+1}`}</span>`,
+  });
 }
 function paintGameTabUnderline(){
   const {tabs,center,width,scale}=gameTabIndicator;
@@ -64,19 +76,7 @@ function settleGameTabUnderline(){
 function animateGameTabUnderline(now){
   const indicator=gameTabIndicator;
   if(gameTabMotion?.matches||document.hidden){settleGameTabUnderline();return;}
-  const elapsed=Math.max(0,Math.min((now-indicator.time)/1000,.064));
-  indicator.time=now;
-  // Small physics steps keep the spring stable at different refresh rates.
-  const steps=Math.max(1,Math.ceil(elapsed*120)),dt=elapsed/steps;
-  for(let step=0;step<steps;step++)for(const key of ['center','width','scale']){
-    const stiffness=key==='scale'?500:440,damping=key==='scale'?18:26;
-    indicator.velocity[key]+=((indicator.target[key]-indicator[key])*stiffness-indicator.velocity[key]*damping)*dt;
-    indicator[key]+=indicator.velocity[key]*dt;
-  }
-  const settled=['center','width','scale'].every(key=>{
-    const tolerance=key==='scale' ? .0005 : .05;
-    return Math.abs(indicator.target[key]-indicator[key])<tolerance&&Math.abs(indicator.velocity[key])<tolerance*10;
-  });
+  const settled=advanceSpring(indicator,now);
   if(settled){settleGameTabUnderline();return;}
   paintGameTabUnderline();
   indicator.frame=requestAnimationFrame(animateGameTabUnderline);
@@ -125,17 +125,18 @@ function updateSlotCard(slot,game,index,force=false){
 }
 function renderGameGrid(games){
   const context=JSON.stringify([state.tournament?.type,state.tournament?.id]);
-  const playerChanged=gridContext?.player!==state.player;
-  const reset=gridContext?.context!==context||(gridContext?.search!==state.search&&!playerChanged)||state.pendingLoad||document.hidden;
-  const reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-  const selectionChanged=gridContext?.filter!==state.filter||playerChanged;
+  const reducedMotion=Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  const {reset,selectionChanged,animate,hold}=query(core.viewer_transition,{
+    tournament:gridContext?.context!==context, search:gridContext?.search!==state.search,
+    player:gridContext?.player!==state.player, filter:gridContext?.filter!==state.filter,
+    pending:state.pendingLoad, hidden:document.hidden, reduced:reducedMotion, loading:state.loading,
+  });
   if(reset||selectionChanged)clearSlotTransitions();
   if(reducedMotion)for(const slot of cardSlots){slot.transition?.cancel();slot.transition=null;slot.node.style.height='';}
-  const animate=!reset&&!state.loading&&!state.pendingLoad&&!reducedMotion;
   gridContext={context,filter:state.filter,search:state.search,player:state.player};
   clearTimeout(resultHoldTimer);resultHoldTimer=null;
   const now=performance.now();let holdUntil=0;
-  if(!reset&&!selectionChanged&&!state.loading){
+  if(hold){
     for(let i=0;i<cardSlots.length;i++){
       const slot=cardSlots[i],game=state.games.get(slot.gameId);
       if(slot.playing&&game&&!isPlaying(game))slot.resultUntil=now+500;
@@ -199,20 +200,21 @@ function render(){
   document.querySelectorAll('#standings [data-player]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.player===state.player)));
   const swiss=state.tournament?.type==='swiss';
   $('playing-tab-label').textContent=swiss?'Current round':'Playing';
-  const all=orderTournamentGames(state.games.values(),state.info,{playingFirst:swiss});
-  const roundIds=swiss?new Set(currentSwissRoundGames(all,state.info).map(game=>game.id)):null;
-  const now=clockNow();
-  state.playingIds=new Set(active.filter(game=>isPlayingAt(game,now)).map(game=>game.id));
+  const {all,round,playerGames,visible}=tournamentView(state.games.values(),state.info,{
+    swiss,playingFirst:swiss,player:state.player,search:state.search,filter:state.filter,
+  });
+  state.playingIds=new Set(active.map(game=>game.id));
   const playing=state.playingIds.size;
-  const playerGames=all.filter(g=>state.player?Object.values(g.players??{}).some(p=>String(p.user?.id??p.user?.name??p.name??'').toLowerCase()===state.player):JSON.stringify(g.players).toLowerCase().includes(state.search));
   const playerFilter=state.player||state.search?{player:state.player,search:state.search,label:$('player-search').value.trim()}:null;
   studyImport.update({tournament:state.tournament,info:state.info,pendingLoad:state.pendingLoad,loading:state.loading,completeExport:state.completeExport,gameCount:all.length,playing:active.length,playerFilter,gameIds:playerFilter?playerGames.map(game=>game.id):null});
-  for(const [id,val] of [['total-count',all.length],['playing-count',playing],['finished-count',all.length-playing],['tab-all',all.length],['tab-playing',swiss?roundIds.size:playing],['tab-finished',all.length-playing]])$(id).textContent=val.toLocaleString();
+  for(const [id,val] of [['total-count',all.length],['playing-count',playing],['finished-count',all.length-playing],['tab-all',all.length],['tab-playing',swiss?round.length:playing],['tab-finished',all.length-playing]])$(id).textContent=val.toLocaleString();
   updateGameTabUnderline();
-  const visible=playerGames.filter(g=>state.filter==='all'||(state.filter==='playing'?(swiss?roundIds.has(g.id):state.playingIds.has(g.id)):!state.playingIds.has(g.id)));
   const transitioning=renderGameGrid(visible);
-  const showLoading=state.loading&&(state.pendingLoad||visible.length===0);
-  const showTournamentOver=Boolean(state.tournament)&&!state.pendingLoad&&!state.loading&&state.completeExport&&state.filter==='playing'&&tourFinished(state.info)&&active.length===0&&!transitioning&&!swiss;
+  const {showLoading,showTournamentOver,showEmpty}=query(core.viewer_panels,{
+    loaded,pending:state.pendingLoad,loading:state.loading,complete:state.completeExport,
+    filter:state.filter,finished:tourFinished(state.info),active:active.length,visible:visible.length,
+    transitioning,swiss,
+  });
   document.querySelector('.app-shell').classList.toggle('loading-tournament',showLoading);
   document.querySelector('.app-shell').classList.toggle('finished-tournament',showTournamentOver);
   $('tournament-over').hidden=!showTournamentOver;
@@ -221,7 +223,7 @@ function render(){
   $('loading-message').textContent=state.pendingLoad?'Getting tournament details from Lichess.':'Waiting for the first game from Lichess.';
   $('game-grid').hidden=state.pendingLoad;
   $('game-grid').setAttribute('aria-busy',String(showLoading));
-  $('empty-state').hidden=!loaded||visible.length>0||transitioning||showLoading||showTournamentOver;
+  $('empty-state').hidden=!showEmpty;
   $('empty-title').textContent=state.loading?'Loading games…':state.games.size?'No matching games':'No games yet';
   $('visible-caption').textContent=visible.length===all.length?`${all.length.toLocaleString()} games`:`${visible.length.toLocaleString()} of ${all.length.toLocaleString()} games`;
   if(state.selected&&$('game-dialog').open)renderDialog();
@@ -235,7 +237,7 @@ function requestPairingDiscovery(){
   scheduleUpdates(Math.max(0,5000-(Date.now()-state.lastDiscovery),state.retryAt-Date.now()+1000));
 }
 function applyPairingEvent(data){
-  if(!/^[a-zA-Z0-9]{8}$/.test(data?.id??'')||!state.tournament||state.pendingLoad)return;
+  if(!validId(data?.id??'')||!state.tournament||state.pendingLoad)return;
   const game=state.games.get(data.id);
   if(game){
     if(isPlaying(game)&&data.statusName&&!['created','started'].includes(data.statusName)){
@@ -265,10 +267,12 @@ function updateInfo(info){
   $('time-control').textContent=info.clock?`${info.clock.limit/60} + ${info.clock.increment}`:'—';$('player-count').textContent=(info.nbPlayers??0).toLocaleString();
   $('duration').textContent=state.tournament.type==='swiss'?`${info.round??0} / ${info.nbRounds??0} rounds`:`${info.minutes??'—'} minutes`;
   $('tournament-external').href=`https://lichess.org/${state.tournament.type}/${state.tournament.id}`;
-  const standings=info.standing?.players??info.podium??[];$('standings').innerHTML=standings.slice(0,5).map(p=>{
-    const name=p.name??p.user?.name??p.id,player=String(p.id??p.user?.id??name??'').toLowerCase();
-    return `<li><button class="standing-player" type="button" data-player="${esc(player)}" data-player-name="${esc(name)}" aria-label="Show games by ${esc(name)}" aria-controls="game-grid" aria-pressed="${player===state.player}">${p.title?`<span class="player-title">${esc(p.title)}</span>`:''}<span class="standing-name">${esc(name)}</span><span class="standing-points">${esc(p.score??'')}</span></button></li>`;
-  }).join('');
+  const standings=info.standing?.players??info.podium??[];
+  const leaders=standings.slice(0,5).map(p=>{
+    const name=p.name??p.user?.name??p.id??'',player=String(p.id??p.user?.id??name).toLowerCase();
+    return {name,player,title:p.title??'',score:String(p.score??''),selected:player===state.player};
+  });
+  $('standings').innerHTML=leaders.length?renderText(core.viewer_standings,leaders):'';
   $('standings-note').textContent=standings.length?'':state.tournament.type==='swiss'?'Standings on Lichess':'No standings yet';
 }
 function prettyVariant(variant){return ({standard:'Standard',chess960:'Chess960',kingOfTheHill:'King of the Hill',threeCheck:'Three-check',racingKings:'Racing Kings',crazyhouse:'Crazyhouse',atomic:'Atomic',horde:'Horde',antichess:'Antichess',fromPosition:'From position'})[variant]??variant??'Standard';}
@@ -321,25 +325,28 @@ async function updateTournament(){
   try{
     const previousInfo=state.info;let info=previousInfo;
     // Announced Arena pairings display before slower full ranking exports.
-    let arenaDiscovered=false;
-    if(state.completeExport&&state.tournament.type==='tournament'&&(requested||Date.now()-state.lastDiscovery>=30000||state.games.size===0)&&(!tourFinished(previousInfo)||requested||state.games.size===0)){
-      await discoverPairings(controller.signal);state.lastDiscovery=Date.now();arenaDiscovered=true;
+    const arena=state.tournament.type==='tournament';
+    const discoverDue=()=>core.viewer_discover(requested,Date.now()-state.lastDiscovery,
+      state.games.size===0,tourFinished(previousInfo),arena,
+      info.round!==previousInfo.round||info.nbOngoing!==previousInfo.nbOngoing);
+    const arenaDiscovered=state.completeExport&&arena&&discoverDue();
+    if(arenaDiscovered){
+      await discoverPairings(controller.signal);
+      state.lastDiscovery=Date.now();
     }
     if(refreshActive||Date.now()-state.lastInfoUpdate>=30000||state.lastDiscovery===0||!state.completeExport){info=await tournamentInfo(state.tournament,controller.signal);if(controller.signal.aborted)return;updateInfo(info);}
     if(!state.completeExport){state.loading=true;setStatus('Loading games…');await discoverPairings(controller.signal,{full:true});state.completeExport=true;state.loading=false;state.lastDiscovery=Date.now();}
-    const discover=!arenaDiscovered&&(requested||Date.now()-state.lastDiscovery>=30000||state.games.size===0);
-    if(discover && (!tourFinished(previousInfo)||requested||state.games.size===0)){
-      const swissChanged=info.round!==previousInfo.round||info.nbOngoing!==previousInfo.nbOngoing||Date.now()-state.lastDiscovery>=120000;
-      if(state.tournament.type==='tournament'||requested||swissChanged||state.games.size===0){await discoverPairings(controller.signal);state.lastDiscovery=Date.now();}
+    if(!arenaDiscovered&&discoverDue()){
+      await discoverPairings(controller.signal);
+      state.lastDiscovery=Date.now();
     }
     // Re-subscribing cannot replay missed results. Catch up every ongoing game
     // on reconnect, and periodically confirm games without recent live moves.
     const recheckActive=refreshActive||Date.now()-state.lastActiveRefresh>=30000;
-    const activeIds=recheckActive?[...state.games.values()].filter(game=>isPlaying(game)&&(refreshActive||tourFinished(info)||!game.live||clockNow()-game.live.receivedAt>=30000)).map(game=>game.id):[];
-    const activeSet=new Set(activeIds);
-    // Bound background history work so the next pairing check takes priority.
-    const pending=[...state.finishedToRefresh];
-    const historyIds=(state.finishedToRefresh.has(state.selected)?[state.selected,...pending.filter(id=>id!==state.selected)]:pending).filter(id=>!activeSet.has(id)).slice(0,32);
+    const activeIds=recheckActive?[...state.games.values()].filter(game=>isPlaying(game)&&(core.viewer_refresh(refreshActive,tourFinished(info),game.live?clockNow()-game.live.receivedAt:Infinity))).map(game=>game.id):[];
+    const historyIds=query(core.viewer_history,{
+      active:activeIds, pending:[...state.finishedToRefresh], selected:state.selected??'',
+    });
     const historySet=new Set(historyIds);
     const ids=[...activeIds,...historyIds];
     if(ids.length)await refreshGames(ids,controller.signal,game=>{mergeGame(game);if(historySet.has(game.id)){state.finishedToRefresh.delete(game.id);if(isPlaying(game))state.finishedToRefresh.add(game.id);}});
