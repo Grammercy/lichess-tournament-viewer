@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import * as model from '../src/model.js';
 
 // Run the real update loop and visibility handler without rendering boards.
-const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8').replace(/^import .*\n/gm,'').replace('void initializeTournament();','const initialization=initializeTournament();');
+const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8').replace(/^import [\s\S]*?;\n/gm,'').replace('void initializeTournament();','const initialization=initializeTournament();');
 const game=(id,status='started')=>({id,status,variant:'standard',moves:'e4 e5',clock:{initial:60},clocks:[5900,5900],players:{white:{user:{name:'White'}},black:{user:{name:'Black'}}}});
 
 function harness({finished=true,authorization=null,initialGames=[]}={}){

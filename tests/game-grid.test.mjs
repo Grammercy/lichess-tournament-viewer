@@ -6,7 +6,7 @@ import { isPlaying } from '../src/model.js';
 
 // Exercise the real grid and card updates with controllable animation completion.
 const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8');
-const gridSource=source.slice(source.indexOf('function clearSlotTransitions()'),source.indexOf('function render(){'));
+const gridSource=source.slice(source.indexOf('function clearSlotTransitions()'),source.indexOf('function render() {'));
 const games=['playing1','finished1','playing2','finished2'].map(id=>({id,status:id.startsWith('playing')?'started':'mate',moves:'e4 e5'}));
 
 function harness(){
