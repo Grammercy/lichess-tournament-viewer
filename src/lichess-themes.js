@@ -1,5 +1,3 @@
-// Lichess selectable catalogs, checked against lila on 2026-10-05.
-// Sources: modules/pref/src/main/{Theme,PieceSet}.scala and ui/lib/css/theme/board/_boards.scss.
 export const boards2d = [
   {
     "id": "brown",

@@ -1,7 +1,6 @@
 import { isPlaying } from './model.js';
 
 export class ApiError extends Error { constructor(message,status=0,retryAfter=0){super(message);this.status=status;this.retryAfter=retryAfter;} }
-// The Pages bundle uses Lichess directly; Worker builds keep the public proxy.
 const apiBase=typeof LICHESS_API_BASE==='undefined'?'/lichess':LICHESS_API_BASE;
 async function checked(path,options={}) {
   const response=await fetch(`${apiBase}${path}`,options);
@@ -14,8 +13,6 @@ function checkedResponse(response){
   throw new ApiError(`Could not load Lichess data (${response.status}). Try again.`,response.status);
 }
 export async function streamPlayerGames(users,signal,onGame,onOpen){
-  // Keep the single long-lived public stream on the visitor's connection.
-  // Proxying it would share Lichess's per-IP stream limit across visitors.
   const response=checkedResponse(await fetch('https://lichess.org/api/stream/games-by-users?withCurrentGames=true',{
     method:'POST',headers:{Accept:'application/x-ndjson','Content-Type':'text/plain'},body:users.join(','),signal
   }));
@@ -26,7 +23,6 @@ export async function tournamentDetails(tournament,signal){
   return (await checked(`/api/${tournament.type}/${tournament.id}`,{signal})).json();
 }
 export async function tournamentRankings(tournament,signal){
-  // The info response contains only the first standings page. Fetch every rank.
   const rankingPlayers=[];
   const response=await checked(`/api/${tournament.type}/${tournament.id}/results`,{headers:{Accept:'application/x-ndjson'},signal});
   await readNdjson(response,player=>{rankingPlayers.push(player);});
@@ -53,17 +49,13 @@ export async function tournamentPgn(tournament,signal) {
   return response.text();
 }
 export async function discoverTournamentGames(tournament,signal,onGame,{shouldHydrate=()=>true}={}){
-  const ongoing=new Map();
-  // Subscribe to active boards as soon as their metadata arrives. Old move
-  // histories wait until discovery and the active-game export have finished.
+  const ongoingWithoutMoves=new Map();
   await tournamentGames(tournament,signal,game=>{
-    if(isPlaying(game)&&typeof game.moves!=='string')ongoing.set(game.id,game);
-    else ongoing.delete(game.id);
+    if(isPlaying(game)&&typeof game.moves!=='string')ongoingWithoutMoves.set(game.id,game);
+    else ongoingWithoutMoves.delete(game.id);
     return onGame(game);
   },{metadataOnly:true});
-  // Live positions can arrive during discovery. Do not download histories
-  // again for boards that already have a position.
-  await refreshGames([...ongoing.values()].filter(shouldHydrate).map(game=>game.id),signal,onGame);
+  await refreshGames([...ongoingWithoutMoves.values()].filter(shouldHydrate).map(game=>game.id),signal,onGame);
 }
 export async function refreshGames(ids,signal,onGame){
   for(let i=0;i<ids.length;i+=300){const response=await checked('/api/games/export/_ids?moves=true&clocks=true&opening=true',{method:'POST',headers:{Accept:'application/x-ndjson','Content-Type':'text/plain'},body:ids.slice(i,i+300).join(','),signal});await readNdjson(response,onGame);}

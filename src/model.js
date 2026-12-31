@@ -2,7 +2,7 @@ import { defaultPosition, setupPosition } from 'chessops/variant';
 import { lichessRules } from 'chessops/compat';
 import { parseFen, makeFen } from 'chessops/fen';
 import { parseSan } from 'chessops/san';
-import { makeSquare, parseUci } from 'chessops/util';
+import { parseUci } from 'chessops/util';
 
 export function parseTournament(value) {
   const input=String(value??'').trim();
@@ -14,9 +14,6 @@ export function parseTournament(value) {
   return {type:match[1],id:match[2]};
 }
 export function isPlaying(game) { return ['created','started'].includes(game.status); }
-// Clock estimates can expire while a delayed update or increment is pending.
-// Only a result from Lichess can move a game out of Playing.
-export function isPlayingAt(game) { return isPlaying(game); }
 export function isTournamentFinished(info) { return info?.isFinished===true||info?.status==='finished'; }
 export function orderTournamentGames(games, info, {playingFirst=false}={}) {
   const ranks=new Map();
@@ -34,30 +31,29 @@ export function orderTournamentGames(games, info, {playingFirst=false}={}) {
 export function currentSwissRoundGames(games, info) {
   const chronological=[...games].sort((a,b)=>(a.createdAt??0)-(b.createdAt??0)||a.id.localeCompare(b.id));
   if(info?.round===0)return [];
-  // Swiss exports omit round numbers. Each round pairs a player only once,
-  // and the next round starts after the preceding games have ended.
-  let round=[],players=new Set(),end=0,ongoing=false;
+  let round=[],players=new Set(),lastMoveInRound=0,roundOngoing=false;
   for(const game of chronological){
     const names=['white','black'].map(color=>{
       const player=game.players?.[color];
       return (player?.user?.id??player?.user?.name??player?.name??'').toLowerCase();
     }).filter(Boolean);
-    if(names.some(name=>players.has(name))||(!ongoing&&end>0&&game.createdAt>end)){
-      round=[];players.clear();end=0;ongoing=false;
+    const playerAlreadyPaired=names.some(name=>players.has(name));
+    const startedAfterRoundEnded=!roundOngoing&&lastMoveInRound>0&&game.createdAt>lastMoveInRound;
+    if(playerAlreadyPaired||startedAfterRoundEnded){
+      round=[];players.clear();lastMoveInRound=0;roundOngoing=false;
     }
     round.push(game);names.forEach(name=>players.add(name));
-    ongoing ||= isPlaying(game);
-    // Unplayed games can have a lastMoveAt equal to their creation time.
-    // They cannot establish when a round's games stopped overlapping.
-    if(!['aborted','noStart'].includes(game.status)&&game.lastMoveAt>game.createdAt)end=Math.max(end,game.lastMoveAt);
+    roundOngoing ||= isPlaying(game);
+    const hasReliableEndTime=!['aborted','noStart'].includes(game.status)&&game.lastMoveAt>game.createdAt;
+    if(hasReliableEndTime)lastMoveInRound=Math.max(lastMoveInRound,game.lastMoveAt);
   }
   return round;
 }
 export function resultOf(game) {return isPlaying(game)?'*':game.winner==='white'?'1–0':game.winner==='black'?'0–1':game.status==='aborted'?'Aborted':'½–½';}
 export function mergeGameData(previous, game) {
   const merged={...previous,...game,moves:game.moves??previous?.moves,clocks:game.clocks??previous?.clocks,opening:game.opening??previous?.opening};
-  // A delayed export must not undo an already streamed result or position.
-  if(previous&&!isPlaying(previous)&&isPlaying(game)){merged.status=previous.status;merged.winner=previous.winner;}
+  const exportIsBehindStream=previous&&!isPlaying(previous)&&isPlaying(game);
+  if(exportIsBehindStream){merged.status=previous.status;merged.winner=previous.winner;}
   if(!isPlaying(game)&&typeof game.moves==='string')delete merged.live;
   return merged;
 }
@@ -93,7 +89,6 @@ export function clockValues(game, position, now=performance.now()) {
   if(game.live) {
     const values={...game.live.clocks};
     const color=game.live.turn;
-    // Match Lichess's mini-game clocks, including the opening clock pause.
     const running=color==='white'?!game.live.fen.includes('PPPPPPPP/RNBQKBNR'):!game.live.fen.startsWith('rnbqkbnr/pppppppp');
     if(isPlaying(game)&&running&&Number.isFinite(values[color]))values[color]-=Math.max(0,now-game.live.receivedAt)/1000;
     return values;
@@ -107,4 +102,3 @@ export function clockValues(game, position, now=performance.now()) {
   return values;
 }
 export function formatClock(value){if(!Number.isFinite(value))return '—';const sec=Math.max(0,Math.ceil(value));return `${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`;}
-export function squareName(index){return makeSquare(index);}

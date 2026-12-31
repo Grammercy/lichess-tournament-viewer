@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gamePosition, parseTournament, clockValues, formatClock, isPlaying, isPlayingAt, mergeGameData, withLivePosition } from '../src/model.js';
+import { gamePosition, parseTournament, clockValues, formatClock, isPlaying, mergeGameData, withLivePosition } from '../src/model.js';
 
 test('accepts Arena, Swiss and bare IDs, and rejects other hosts and routes',()=>{
   assert.deepEqual(parseTournament(' lichess.org/swiss/abcdefgh '),{type:'swiss',id:'abcdefgh'});
@@ -14,8 +14,8 @@ test('updates the board incrementally and handles en passant',()=>{
   const game={...prefix,moves:`${prefix.moves} exd6`};
   const updated=gamePosition(game,old);
   assert.equal(updated.fen,gamePosition(game).fen);
-  assert.equal(updated.squares[35],null); // d5 was captured en passant
-  assert.equal(updated.squares[43],'wP'); // white pawn now on d6
+  assert.equal(updated.squares[35],null);
+  assert.equal(updated.squares[43],'wP');
   assert.notEqual(old.fen,updated.fen);
 });
 test('custom positions support promotion and clock colors when Black starts',()=>{
@@ -72,11 +72,8 @@ test('an estimated clock expiry keeps either player in Playing until a result ar
   for(const [moves,color] of [['e4 e5','white'],['e4 e5 Nf3','black']]){
     const game={status:'started',variant:'standard',moves};
     const live=withLivePosition(game,{fen:gamePosition(game).fen,wc:color==='white'?1:60,bc:color==='black'?1:60},1000);
-    assert.equal(isPlayingAt(live,1999),true);
-    assert.equal(isPlayingAt(live,2000),true);
-    assert.equal(isPlayingAt(live,3000),true);
-    assert.equal(isPlayingAt({...live,status:'outoftime'},3000),false);
     assert.equal(isPlaying(live),true);
+    assert.equal(isPlaying({...live,status:'outoftime'}),false);
     assert.equal(live.status,'started');
     assert.equal(live.winner,undefined);
   }
@@ -84,31 +81,31 @@ test('an estimated clock expiry keeps either player in Playing until a result ar
 
 test('zero exported, streamed, and increment-only clocks keep unconfirmed games in Playing',()=>{
   for(const clocks of [[0,5900],[5900,0]]){
-    assert.equal(isPlayingAt({status:'started',moves:'e4 e5',clock:{initial:60},clocks},1000),true);
+    assert.equal(isPlaying({status:'started',moves:'e4 e5',clock:{initial:60},clocks}),true);
   }
   const game={status:'started',moves:'e4 e5'};
   for(const color of ['white','black']){
     const live=withLivePosition(game,{fen:gamePosition(game).fen,[color==='white'?'wc':'bc']:0},1000);
-    assert.equal(isPlayingAt(live,1000),true);
+    assert.equal(isPlaying(live),true);
   }
-  assert.equal(isPlayingAt({status:'created'},1000),true);
-  assert.equal(isPlayingAt({status:'started',moves:'',clock:{initial:0,increment:2}},1000),true);
-  assert.equal(isPlayingAt({status:'started',clock:{initial:60}},1000),true);
+  assert.equal(isPlaying({status:'created'}),true);
+  assert.equal(isPlaying({status:'started',moves:'',clock:{initial:0,increment:2}}),true);
+  assert.equal(isPlaying({status:'started',clock:{initial:60}}),true);
   const unknown=withLivePosition(game,{fen:gamePosition(game).fen},1000);
-  assert.equal(isPlayingAt(unknown,9000),true);
-  assert.equal(isPlayingAt({...game,status:'mate',clock:{initial:60}},1000),false);
+  assert.equal(isPlaying(unknown),true);
+  assert.equal(isPlaying({...game,status:'mate',clock:{initial:60}}),false);
 });
 
 test('clock corrections and delayed exports never remove Playing, and results take precedence',()=>{
   const game={status:'started',variant:'standard',moves:'e4 e5'};
   const update={fen:gamePosition(game).fen,wc:1,bc:60};
   const live=withLivePosition(game,update,1000);
-  assert.equal(isPlayingAt(live,2000),true);
+  assert.equal(isPlaying(live),true);
   const delayed=mergeGameData(live,{...game,clock:{initial:60},clocks:[5900,5900]});
-  assert.equal(isPlayingAt(delayed,2000),true);
+  assert.equal(isPlaying(delayed),true);
   const corrected=withLivePosition(delayed,{...update,wc:3},2000);
-  assert.equal(isPlayingAt(corrected,2000),true);
-  assert.equal(isPlayingAt({...corrected,status:'outoftime',winner:'black'},2000),false);
+  assert.equal(isPlaying(corrected),true);
+  assert.equal(isPlaying({...corrected,status:'outoftime',winner:'black'}),false);
 });
 
 test('positive fractions never display zero, and paused opening clocks stay in Playing',()=>{
@@ -119,7 +116,7 @@ test('positive fractions never display zero, and paused opening clocks stay in P
   assert.equal(formatClock(undefined),'—');
   const game={status:'started',variant:'standard',moves:'e4'};
   const live=withLivePosition(game,{fen:gamePosition(game).fen,wc:60,bc:1},1000);
-  assert.equal(isPlayingAt(live,9000),true);
+  assert.equal(isPlaying(live),true);
 });
 
 test('a delayed export cannot resurrect a streamed result, and a completed export restores full history',()=>{

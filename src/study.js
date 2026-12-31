@@ -12,6 +12,7 @@ export class StudyError extends ApiError {
 }
 
 async function studyRequest(path,token,body,signal){
+  const isStudyWrite=path!=='/api/token';
   let response;
   try {
     response=await fetch(`https://lichess.org${path}`,{
@@ -20,8 +21,7 @@ async function studyRequest(path,token,body,signal){
     });
   } catch(error) {
     if(signal?.aborted)throw error;
-    // A lost response can follow a successful write. Do not blindly repeat it.
-    throw new StudyError('The connection was lost. Lichess may have received the last request. Check your studies before starting another import.',0,0,path!=='/api/token');
+    throw new StudyError('The connection was lost. Lichess may have received the last request. Check your studies before starting another import.',0,0,isStudyWrite);
   }
   if(response.status===429){
     const retryAfter=Math.max(60,Number(response.headers.get('Retry-After'))||60);
@@ -37,7 +37,7 @@ async function studyRequest(path,token,body,signal){
     if(!data||typeof data!=='object')throw new Error('Invalid JSON response');
     return data;
   }
-  catch {throw new StudyError('Lichess returned an unreadable response. Check your studies before starting another import.',0,0,path!=='/api/token');}
+  catch {throw new StudyError('Lichess returned an unreadable response. Check your studies before starting another import.',0,0,isStudyWrite);}
 }
 
 function base64url(bytes){return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
@@ -123,8 +123,8 @@ export class StudyImportJob {
       }
       progress('import');
       const remaining=this.games.slice(index*studyChapterLimit+study.imported,index*studyChapterLimit+study.total);
-      // Lichess's initial flag replaces the empty chapter created with a new study.
-      const data=await studyRequest(`/api/study/${study.id}/import-pgn`,token,{pgn:remaining.join('\n\n'),initial:String(study.imported===0)},signal);
+      const replacesEmptyFirstChapter=study.imported===0;
+      const data=await studyRequest(`/api/study/${study.id}/import-pgn`,token,{pgn:remaining.join('\n\n'),initial:String(replacesEmptyFirstChapter)},signal);
       if(!Array.isArray(data.chapters)||data.chapters.length>remaining.length)throw new StudyError('Could not confirm how many games Lichess imported. Check the study before starting another import.',0,0,true);
       study.imported+=data.chapters.length;
       progress('import');

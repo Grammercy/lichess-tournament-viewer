@@ -1,7 +1,5 @@
 import { streamPlayerGames } from './api.js';
 
-// One public player stream announces starts/finishes, not moves. Larger
-// tournaments still use periodic discovery for players beyond its 300-user cap.
 export class PairingStream {
   constructor({onGame,onRateLimit,stream=streamPlayerGames,timers=globalThis,now=Date.now}){
     Object.assign(this,{onGame,onRateLimit,stream,timers,now});
@@ -18,8 +16,6 @@ export class PairingStream {
     if(next.length===this.users.length&&next.every((user,i)=>user===this.users[i]))return;
     this.users=next;
     if(next.length<2){this.stop();return;}
-    // Rankings can change on every refresh. Apply roster changes together,
-    // at most once a minute, while keeping the current stream open.
     this.schedule(Math.max(this.retryAt,this.controller?this.rosterAt:0)-this.now());
   }
   pause(paused){

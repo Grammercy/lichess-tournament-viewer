@@ -21,7 +21,6 @@ function harness(t,type='tournament'){
     onGame:game=>events.push({type:'game',game}),
     onGamesComplete:()=>events.push({type:'complete'})
   });
-  // Tests intentionally leave requests pending before checking their order.
   operation.catch(()=>{});
   t.after(async()=>{controller.abort();await operation.catch(()=>{});globalThis.fetch=originalFetch;});
   const request=(suffix='',kind=type)=>requests.find(item=>item.path===`/lichess/api/${kind}/abcdefgh${suffix}`);
@@ -173,4 +172,17 @@ test('a ranking failure preserves the completed export and does not retry a vali
   await assert.rejects(h.operation,error=>error.status===404);
   assert.equal(h.requests.length,3);
   assert.deepEqual(h.events.filter(event=>event.type==='game').map(event=>event.game.id),['visible1']);
+});
+
+test('rankings and games that fail before the details arrive never surface as unhandled rejections',async t=>{
+  const unhandled=[],record=error=>unhandled.push(error);
+  process.on('unhandledRejection',record);
+  t.after(()=>process.off('unhandledRejection',record));
+  const h=harness(t);
+  h.request('/results').reply(new Response('',{status:500}));
+  h.request('/games').reply(new Response('',{status:500}));
+  await tick();await tick();
+  assert.deepEqual(unhandled,[]);
+  h.request().reply(Response.json({name:'Arena'}));
+  await assert.rejects(h.operation,{status:500});
 });

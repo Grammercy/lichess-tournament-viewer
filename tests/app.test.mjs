@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as model from '../src/model.js';
 
-// Run the real update loop and visibility handler without rendering boards.
 const source=readFileSync(new URL('../src/app.js',import.meta.url),'utf8').replace(/^import [\s\S]*?;\n/gm,'').replace('void initializeTournament();','const initialization=initializeTournament();');
 const game=(id,status='started')=>({id,status,variant:'standard',moves:'e4 e5',clock:{initial:60},clocks:[5900,5900],players:{white:{user:{name:'White'}},black:{user:{name:'Black'}}}});
 
@@ -52,7 +51,7 @@ test('returning to an ended tournament confirms every game that finished while h
   assert.equal(h.nextDelay(),0);
   await h.updateTournament();
   assert.equal(h.infoCalls,1);
-  assert.equal(h.exports[0].length,40); // Active catch-up is not capped by the history batch size.
+  assert.equal(h.exports[0].length,40);
   assert.ok([...h.state.games.values()].every(g=>!model.isPlaying(g)));
   assert.equal(h.state.refreshActiveGames,false);
 });
@@ -115,7 +114,7 @@ test('a tab return during an in-flight update schedules a second catch-up after 
   const updating=h.updateTournament();
   assert.equal(h.state.busy,true);
   h.visibility(true);h.visibility(false);
-  await h.updateTournament(); // Busy updates must retain the catch-up request.
+  await h.updateTournament();
   release();await updating;
   assert.equal(h.state.refreshActiveGames,true);
   assert.equal(h.nextDelay(),0);
@@ -209,6 +208,7 @@ test('Swiss Current round keeps streamed results visible, puts playing games fir
   assert.equal(h.elements.get('playing-tab-label').textContent,'Current round');
   assert.equal(h.elements.get('tab-playing').textContent,'2');
   assert.equal(h.elements.get('playing-count').textContent,'1');
+  assert.equal(h.elements.get('round-playing').hidden,false);
   h.applyPairingEvent({id:'active02',statusName:'draw'});h.renderView();
   assert.equal(h.visibleGames.length,2);
   h.state.info.isFinished=true;h.renderView();
@@ -221,6 +221,7 @@ test('Swiss Current round keeps streamed results visible, puts playing games fir
   h.state.filter='playing';h.state.tournament.type='tournament';h.renderView();
   assert.deepEqual(Array.from(h.visibleGames,g=>g.id),['nextrnd1']);
   assert.equal(h.elements.get('playing-tab-label').textContent,'Playing');
+  assert.equal(h.elements.get('round-playing').hidden,true);
 });
 
 test('finished cards identify either winner after a board flip, and distinguish draws and unplayed games',()=>{

@@ -161,7 +161,7 @@ test('a board that receives a live position during metadata discovery needs no h
   };
   try{
     await discoverTournamentGames({type:'tournament',id:'abcdefgh'},new AbortController().signal,game=>{
-      if(game.id==='pending1')liveIds.add('livegame'); // A socket update arrives before discovery ends.
+      if(game.id==='pending1')liveIds.add('livegame');
     },{shouldHydrate:game=>!liveIds.has(game.id)});
     assert.equal(requests.length,2);
   }finally{globalThis.fetch=originalFetch;}

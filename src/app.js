@@ -3,7 +3,6 @@ import {
   clockValues,
   formatClock,
   isPlaying,
-  isPlayingAt,
   isTournamentFinished,
   resultOf,
   parseTournament,
@@ -20,6 +19,11 @@ import { initThemeMenu } from './theme.js';
 import { boardHtml } from './board.js';
 import { initStudyImport } from './study-import.js';
 import { flipGameSlot } from './card-transition.js';
+const updateIntervalMs = 30000;
+const swissFullCheckIntervalMs = 120000;
+const minDiscoveryGapMs = 5000;
+const historyBatchSize = 32;
+const minSpringStepsPerSecond = 120;
 const displaySettings = initThemeMenu();
 const studyImport = initStudyImport();
 const $ = id => document.getElementById(id);
@@ -31,7 +35,6 @@ const esc = value =>
 const state = {
   games: new Map(),
   positions: new Map(),
-  playingIds: new Set(),
   filter: 'playing',
   search: '',
   player: null,
@@ -52,11 +55,11 @@ const state = {
   finishedToRefresh: new Set(),
   liveStatus: 'idle',
   clockPausedAt: performance.now(),
+  completeExport: true,
+  refreshActiveGames: false,
+  lastActiveRefresh: 0,
+  discoveryRequested: false,
 };
-state.completeExport = true;
-state.refreshActiveGames = false;
-state.lastActiveRefresh = 0;
-state.discoveryRequested = false;
 const live = new LiveGames({
   onPosition: applyLivePosition,
   onFinish: finishLiveGame,
@@ -129,11 +132,22 @@ function clockBarHtml(game, color, pos) {
 function playerHtml(game, color, pos) {
   const player = game.players?.[color] ?? {};
   const name = player.user?.name ?? player.name ?? 'Anonymous';
-  const now = clockNow(),
-    time = clockValues(game, pos, now)[color],
-    playing = isPlayingAt(game, now),
+  const time = clockValues(game, pos, clockNow())[color],
+    playing = isPlaying(game),
     won = !playing && game.winner === color;
-  return `<div class="player-row${won ? ' winner' : ''}"><span class="player-symbol ${color}"></span>${player.user?.title ? `<span class="player-title">${esc(player.user.title)}</span>` : ''}<span class="player-name" title="${esc(name)}">${esc(name)}</span>${won ? '<span class="winner-badge">Won</span>' : ''}<span class="rating">${esc(player.rating ?? '')}</span><span class="player-clock${playing && pos?.turn === color ? ' to-move' : ''}${playing && time < 20 ? ' low' : ''}" data-clock-game="${esc(game.id)}" data-clock-color="${color}" title="${game.live ? 'Live clock' : 'Clock at last available move'}">${formatClock(time)}</span></div>`;
+  const titleHtml = player.user?.title ? `<span class="player-title">${esc(player.user.title)}</span>` : '';
+  const badgeHtml = won ? '<span class="winner-badge">Won</span>' : '';
+  const clockClass = `player-clock${playing && pos?.turn === color ? ' to-move' : ''}${playing && time < 20 ? ' low' : ''}`;
+  const clockTitle = game.live ? 'Live clock' : 'Clock at last available move';
+  return [
+    `<div class="player-row${won ? ' winner' : ''}"><span class="player-symbol ${color}"></span>`,
+    titleHtml,
+    `<span class="player-name" title="${esc(name)}">${esc(name)}</span>`,
+    badgeHtml,
+    `<span class="rating">${esc(player.rating ?? '')}</span>`,
+    `<span class="${clockClass}" data-clock-game="${esc(game.id)}" data-clock-color="${color}" title="${clockTitle}">`,
+    `${formatClock(time)}</span></div>`,
+  ].join('');
 }
 function gameResultHtml(game) {
   const label =
@@ -166,10 +180,29 @@ function cardHtml(game, index, detail = false) {
       ? { moves, turn: game.live?.turn ?? ((moves.length + firstTurn) % 2 ? 'black' : 'white') }
       : null;
   const flipped = state.flipped.has(game.id),
-    playing = isPlayingAt(game, clockNow());
+    playing = isPlaying(game);
   const topColor = flipped ? 'white' : 'black',
     bottomColor = flipped ? 'black' : 'white';
-  return `<article class="game-card${playing ? '' : ' completed'}" data-game-id="${esc(game.id)}"><div class="game-topline"><span class="game-number">${detail ? '' : `#${index + 1}`}</span>${playing ? '' : gameResultHtml(game)}</div>${playerHtml(game, topColor, pos)}${clockBarHtml(game, topColor, pos)}${detail ? boardHtml(pos, flipped) : `<button class="board-button" data-open="${esc(game.id)}" aria-label="View ${esc(game.players?.white?.user?.name ?? 'White')} versus ${esc(game.players?.black?.user?.name ?? 'Black')}"><div class="board-placeholder"></div></button>`}${clockBarHtml(game, bottomColor, pos)}${playerHtml(game, bottomColor, pos)}<div class="game-bottomline"><span class="opening-name" title="${esc(game.opening?.name ?? '')}">${esc(game.opening?.name ?? prettyVariant(game.variant))}</span><div class="game-bottom-actions"><span>${lastMoveLabel(game, pos)}</span><button class="flip-button" data-flip="${esc(game.id)}" aria-label="Flip board" title="Flip board">${flipIcon}</button></div></div></article>`;
+  const whiteName = esc(game.players?.white?.user?.name ?? 'White');
+  const blackName = esc(game.players?.black?.user?.name ?? 'Black');
+  const boardSection = detail
+    ? boardHtml(pos, flipped)
+    : `<button class="board-button" data-open="${esc(game.id)}" aria-label="View ${whiteName} versus ${blackName}"><div class="board-placeholder"></div></button>`;
+  return [
+    `<article class="game-card${playing ? '' : ' completed'}" data-game-id="${esc(game.id)}">`,
+    `<div class="game-topline"><span class="game-number">${detail ? '' : `#${index + 1}`}</span>`,
+    `${playing ? '' : gameResultHtml(game)}</div>`,
+    playerHtml(game, topColor, pos),
+    clockBarHtml(game, topColor, pos),
+    boardSection,
+    clockBarHtml(game, bottomColor, pos),
+    playerHtml(game, bottomColor, pos),
+    `<div class="game-bottomline"><span class="opening-name" title="${esc(game.opening?.name ?? '')}">`,
+    `${esc(game.opening?.name ?? prettyVariant(game.variant))}</span>`,
+    `<div class="game-bottom-actions"><span>${lastMoveLabel(game, pos)}</span>`,
+    `<button class="flip-button" data-flip="${esc(game.id)}" aria-label="Flip board" title="Flip board">${flipIcon}</button>`,
+    '</div></div></article>',
+  ].join('');
 }
 function paintGameTabUnderline() {
   const { tabs, center, width, scale } = gameTabIndicator;
@@ -195,8 +228,7 @@ function animateGameTabUnderline(now) {
   }
   const elapsed = Math.max(0, Math.min((now - indicator.time) / 1000, 0.064));
   indicator.time = now;
-  // Small physics steps keep the spring stable at different refresh rates.
-  const steps = Math.max(1, Math.ceil(elapsed * 120)),
+  const steps = Math.max(1, Math.ceil(elapsed * minSpringStepsPerSecond)),
     dt = elapsed / steps;
   for (let step = 0; step < steps; step++)
     for (const key of ['center', 'width', 'scale']) {
@@ -219,6 +251,14 @@ function animateGameTabUnderline(now) {
   }
   paintGameTabUnderline();
   indicator.frame = requestAnimationFrame(animateGameTabUnderline);
+}
+function pushUnderlineFromTrailingEnd(indicator, target) {
+  const direction = Math.sign(target.center - indicator.center);
+  const compressionSpeed = 3.8 * Math.max(0, Math.min(1, (indicator.scale - 0.85) / 0.15));
+  const previousVelocity = indicator.velocity.scale;
+  indicator.velocity.scale = Math.min(previousVelocity, -compressionSpeed);
+  indicator.velocity.center +=
+    (direction * indicator.width * (previousVelocity - indicator.velocity.scale)) / 2;
 }
 function updateGameTabUnderline(animate = true) {
   const tab = document.querySelector('.game-tab.active');
@@ -252,16 +292,9 @@ function updateGameTabUnderline(animate = true) {
     return;
   }
   if (changed) {
-    const direction = Math.sign(target.center - indicator.center);
-    const push = 3.8 * Math.max(0, Math.min(1, (indicator.scale - 0.85) / 0.15));
-    const previousVelocity = indicator.velocity.scale;
-    indicator.velocity.scale = Math.min(previousVelocity, -push);
-    // A push at the trailing end compresses the bar before it springs forward.
-    indicator.velocity.center +=
-      (direction * indicator.width * (previousVelocity - indicator.velocity.scale)) / 2;
+    pushUnderlineFromTrailingEnd(indicator, target);
   }
   if (!changed && indicator.center === target.center && indicator.width === target.width) return;
-  // Retarget the running spring without resetting its position or momentum.
   if (indicator.frame === null) {
     indicator.time = performance.now();
     indicator.frame = requestAnimationFrame(animateGameTabUnderline);
@@ -277,11 +310,11 @@ function clearSlotTransitions() {
     slot.node.style.height = '';
   }
 }
-function updateSlotCard(slot, game, index, force = false) {
-  const signature = game
-    ? JSON.stringify([game, index, state.flipped.has(game.id), state.playingIds.has(game.id)])
-    : null;
-  if (!force && slot.signature === signature) return;
+const resultHoldMs = 500;
+const cardWaveStaggerMs = 80;
+function updateSlotCard(slot, game, index, redrawUnchanged = false) {
+  const signature = game ? JSON.stringify([game, index, state.flipped.has(game.id)]) : null;
+  if (!redrawUnchanged && slot.signature === signature) return;
   const drawn = Boolean(slot.transition || slot.card?.querySelector('.board,.position-error'));
   if (slot.card) boardObserver.unobserve(slot.card);
   if (game) {
@@ -305,6 +338,21 @@ function updateSlotCard(slot, game, index, force = false) {
   slot.gameId = game?.id ?? null;
   slot.playing = Boolean(game && isPlaying(game));
   slot.signature = signature;
+}
+function updateCardsWithoutMovingThem() {
+  for (const [i, slot] of cardSlots.entries()) updateSlotCard(slot, state.games.get(slot.gameId), i);
+}
+function startSlotFlip(slot, waveIndex, options) {
+  slot.transition = flipGameSlot(slot.node, {
+    ...options,
+    delay: waveIndex * cardWaveStaggerMs,
+    getCard: () => slot.card,
+    onComplete() {
+      slot.transition = null;
+      queueRender();
+    },
+  });
+  return Boolean(slot.transition);
 }
 function renderGameGrid(games) {
   const context = JSON.stringify([state.tournament?.type, state.tournament?.id]);
@@ -333,29 +381,22 @@ function renderGameGrid(games) {
     for (let i = 0; i < cardSlots.length; i++) {
       const slot = cardSlots[i],
         game = state.games.get(slot.gameId);
-      if (slot.playing && game && !isPlaying(game)) slot.resultUntil = now + 500;
+      if (slot.playing && game && !isPlaying(game)) slot.resultUntil = now + resultHoldMs;
       if (slot.gameId !== (games[i]?.id ?? null)) holdUntil = Math.max(holdUntil, slot.resultUntil ?? 0);
     }
   }
-  // Show the result in its current slot before any clearing or replacement.
-  if (holdUntil > now && !cardSlots.some(slot => slot.transition)) {
-    for (let i = 0; i < cardSlots.length; i++) {
-      const slot = cardSlots[i];
-      updateSlotCard(slot, state.games.get(slot.gameId), i);
-    }
+  const waveInProgress = cardSlots.some(slot => slot.transition);
+  const resultStillShowing = holdUntil > now;
+  if (resultStillShowing && !waveInProgress) {
+    updateCardsWithoutMovingThem();
     resultHoldTimer = setTimeout(() => {
       resultHoldTimer = null;
       queueRender();
     }, holdUntil - now);
     return true;
   }
-  // Finish a wave before applying the latest ordering. Live moves still update
-  // the incoming cards while they turn.
-  if (cardSlots.some(slot => slot.transition)) {
-    for (let i = 0; i < cardSlots.length; i++) {
-      const slot = cardSlots[i];
-      updateSlotCard(slot, state.games.get(slot.gameId), i);
-    }
+  if (waveInProgress) {
+    updateCardsWithoutMovingThem();
     return true;
   }
   let waveIndex = 0;
@@ -374,31 +415,13 @@ function renderGameGrid(games) {
     const changed = slot.gameId !== (game?.id ?? null);
     const entering = animate && changed && !slot.card && Boolean(game);
     if (animate && (changed || selectionChanged) && slot.card) {
-      slot.transition = flipGameSlot(slot.node, {
-        delay: waveIndex * 80,
-        clearing: !game,
-        getCard: () => slot.card,
-        onComplete() {
-          slot.transition = null;
-          queueRender();
-        },
-      });
-      if (slot.transition) waveIndex++;
+      if (startSlotFlip(slot, waveIndex, { clearing: !game })) waveIndex++;
     }
     if (!slot.transition) slot.node.style.height = '';
-    // Retained cards need a fresh reverse face when the tab or player changes.
-    updateSlotCard(slot, game, i, animate && selectionChanged);
+    const needsNewReverseFace = animate && selectionChanged;
+    updateSlotCard(slot, game, i, needsNewReverseFace);
     if (entering) {
-      slot.transition = flipGameSlot(slot.node, {
-        delay: waveIndex * 80,
-        entering: true,
-        getCard: () => slot.card,
-        onComplete() {
-          slot.transition = null;
-          queueRender();
-        },
-      });
-      if (slot.transition) waveIndex++;
+      if (startSlotFlip(slot, waveIndex, { entering: true })) waveIndex++;
     }
   }
   const transitioning = cardSlots.some(slot => slot.transition);
@@ -415,7 +438,7 @@ function render() {
   live.watch(active.map(game => game.id));
   const players = state.info?.rankingPlayers ?? [];
   pairings.watch(
-    state.pendingLoad || tourFinished(state.info)
+    state.pendingLoad || isTournamentFinished(state.info)
       ? []
       : players.map(
           player => player.username ?? player.id ?? player.name ?? player.user?.id ?? player.user?.name,
@@ -424,14 +447,7 @@ function render() {
   const loaded = Boolean(state.tournament) || state.pendingLoad;
   document.querySelector('.app-shell').classList.toggle('awaiting-tournament', !loaded);
   $('no-tournament').hidden = loaded;
-  for (const id of [
-    'tournament-panel',
-    'standings-panel',
-    'page-heading',
-    'summary-strip',
-    'toolbar',
-    'main-footer',
-  ])
+  for (const id of ['tournament-panel', 'standings-panel', 'page-heading', 'toolbar', 'main-footer'])
     $(id).hidden = !loaded || state.pendingLoad;
   document.querySelectorAll('[data-filter]').forEach(tab => {
     const active = tab.dataset.filter === state.filter;
@@ -442,12 +458,11 @@ function render() {
     .querySelectorAll('#standings [data-player]')
     .forEach(button => button.setAttribute('aria-pressed', String(button.dataset.player === state.player)));
   const swiss = state.tournament?.type === 'swiss';
+  const infoIncludesStandings = !swiss;
+  $('standings-panel').hidden ||= !infoIncludesStandings;
   $('playing-tab-label').textContent = swiss ? 'Current round' : 'Playing';
   const all = orderTournamentGames(state.games.values(), state.info, { playingFirst: swiss });
   const roundIds = swiss ? new Set(currentSwissRoundGames(all, state.info).map(game => game.id)) : null;
-  const now = clockNow();
-  state.playingIds = new Set(active.filter(game => isPlayingAt(game, now)).map(game => game.id));
-  const playing = state.playingIds.size;
   const playerGames = all.filter(g =>
     state.player
       ? Object.values(g.players ?? {}).some(
@@ -471,23 +486,18 @@ function render() {
     gameIds: playerFilter ? playerGames.map(game => game.id) : null,
   });
   for (const [id, val] of [
-    ['total-count', all.length],
-    ['playing-count', playing],
-    ['finished-count', all.length - playing],
+    ['playing-count', active.length],
     ['tab-all', all.length],
-    ['tab-playing', swiss ? roundIds.size : playing],
-    ['tab-finished', all.length - playing],
+    ['tab-playing', swiss ? roundIds.size : active.length],
+    ['tab-finished', all.length - active.length],
   ])
     $(id).textContent = val.toLocaleString();
+  $('round-playing').hidden = !swiss || !active.length;
   updateGameTabUnderline();
   const visible = playerGames.filter(
     g =>
       state.filter === 'all' ||
-      (state.filter === 'playing'
-        ? swiss
-          ? roundIds.has(g.id)
-          : state.playingIds.has(g.id)
-        : !state.playingIds.has(g.id)),
+      (state.filter === 'playing' ? (swiss ? roundIds.has(g.id) : isPlaying(g)) : !isPlaying(g)),
   );
   const transitioning = renderGameGrid(visible);
   const showLoading = state.loading && (state.pendingLoad || visible.length === 0);
@@ -497,7 +507,7 @@ function render() {
     !state.loading &&
     state.completeExport &&
     state.filter === 'playing' &&
-    tourFinished(state.info) &&
+    isTournamentFinished(state.info) &&
     active.length === 0 &&
     !transitioning &&
     !swiss;
@@ -506,18 +516,11 @@ function render() {
   $('tournament-over').hidden = !showTournamentOver;
   $('loading-state').hidden = !showLoading;
   $('loading-title').textContent = state.pendingLoad ? 'Loading tournament…' : 'Loading games…';
-  $('loading-message').textContent = state.pendingLoad
-    ? 'Getting tournament details from Lichess.'
-    : 'Waiting for the first game from Lichess.';
   $('game-grid').hidden = state.pendingLoad;
   $('game-grid').setAttribute('aria-busy', String(showLoading));
   $('empty-state').hidden =
     !loaded || visible.length > 0 || transitioning || showLoading || showTournamentOver;
-  $('empty-title').textContent = state.loading
-    ? 'Loading games…'
-    : state.games.size
-      ? 'No matching games'
-      : 'No games yet';
+  $('empty-title').textContent = state.games.size ? 'No matching games' : 'No games yet';
   $('visible-caption').textContent =
     visible.length === all.length
       ? `${all.length.toLocaleString()} games`
@@ -542,51 +545,48 @@ function applyLivePosition(data) {
     }
   } catch {}
 }
+function livePositionWithStoppedClocks(game) {
+  if (!game.live) return undefined;
+  const now = clockNow();
+  return { ...game.live, clocks: clockValues(game, null, now), receivedAt: now };
+}
 function finishLiveGame(data) {
   const game = state.games.get(data.id);
   if (!game || !isPlaying(game)) return;
-  const now = clockNow();
-  const snapshot = game.live
-    ? { ...game.live, clocks: clockValues(game, null, now), receivedAt: now }
-    : undefined;
   state.games.set(game.id, {
     ...game,
-    live: snapshot,
+    live: livePositionWithStoppedClocks(game),
     status: 'finished',
     winner: data.win === 'w' ? 'white' : data.win === 'b' ? 'black' : undefined,
   });
   state.finishedToRefresh.add(game.id);
   queueRender();
-  if (!tourFinished(state.info)) requestPairingDiscovery();
+  if (!isTournamentFinished(state.info)) requestPairingDiscovery();
 }
 function requestPairingDiscovery() {
   if (!state.tournament || state.pendingLoad) return;
   state.discoveryRequested = true;
-  scheduleUpdates(Math.max(0, 5000 - (Date.now() - state.lastDiscovery), state.retryAt - Date.now() + 1000));
+  scheduleUpdates(
+    Math.max(0, minDiscoveryGapMs - (Date.now() - state.lastDiscovery), state.retryAt - Date.now() + 1000),
+  );
 }
 function applyPairingEvent(data) {
   if (!/^[a-zA-Z0-9]{8}$/.test(data?.id ?? '') || !state.tournament || state.pendingLoad) return;
   const game = state.games.get(data.id);
   if (game) {
     if (isPlaying(game) && data.statusName && !['created', 'started'].includes(data.statusName)) {
-      const now = clockNow();
-      const snapshot = game.live
-        ? { ...game.live, clocks: clockValues(game, null, now), receivedAt: now }
-        : undefined;
       mergeGame({
         ...game,
-        live: snapshot,
+        live: livePositionWithStoppedClocks(game),
         status: data.statusName,
         winner: data.winner,
         moves: undefined,
         clocks: undefined,
       });
-      if (!tourFinished(state.info)) requestPairingDiscovery();
+      if (!isTournamentFinished(state.info)) requestPairingDiscovery();
     }
     return;
   }
-  // Player streams also include games outside this tournament. Confirm each
-  // new pairing through the tournament export before adding it to the grid.
   requestPairingDiscovery();
 }
 function updateLiveStatus(status) {
@@ -605,8 +605,6 @@ function updateLiveStatus(status) {
 function renderClocks() {
   if (document.hidden) return;
   const now = clockNow();
-  if ([...state.games.values()].some(game => isPlayingAt(game, now) !== state.playingIds.has(game.id)))
-    queueRender();
   document.querySelectorAll('[data-clock-game]').forEach(element => {
     const game = state.games.get(element.dataset.clockGame);
     const card = element.closest('.game-card');
@@ -614,7 +612,7 @@ function renderClocks() {
     const color = element.dataset.clockColor;
     const value = clockValues(game, null, now)[color];
     element.textContent = formatClock(value);
-    element.classList.toggle('low', isPlayingAt(game, now) && value < 20);
+    element.classList.toggle('low', isPlaying(game) && value < 20);
     const bar = card?.querySelector(`.clock-bar[data-clock-color="${color}"]`);
     if (bar) bar.style.setProperty('--clock-percent', `${clockPercent(game, value)}%`);
   });
@@ -628,17 +626,15 @@ function setStatus(text, connected = false) {
   $('update-status').innerHTML =
     `<span class="${connected ? 'live-dot' : 'connection-dot'}"></span>${esc(text)}`;
 }
-const tourFinished = isTournamentFinished;
 function updateInfo(info) {
   state.info = info;
   const name = info.fullName ?? info.name ?? 'Tournament';
-  $('tournament-name').textContent = name;
   $('page-tournament-name').textContent = name;
   document.title = `Viewing ${name}`;
   state.lastInfoUpdate = Date.now();
   $('tournament-kind').textContent =
     state.tournament.type === 'swiss' ? 'SWISS' : `${info.perf?.name ?? 'ARENA'} ARENA`;
-  const finished = tourFinished(info);
+  const finished = isTournamentFinished(info);
   const pending = info.status === 'created' || info.isStarted === false;
   $('tournament-status').textContent = finished ? 'FINISHED' : pending ? 'UPCOMING' : 'PLAYING';
   $('tournament-status').classList.toggle('playing', !finished && !pending);
@@ -659,11 +655,7 @@ function updateInfo(info) {
       return `<li><button class="standing-player" type="button" data-player="${esc(player)}" data-player-name="${esc(name)}" aria-label="Show games by ${esc(name)}" aria-controls="game-grid" aria-pressed="${player === state.player}">${p.title ? `<span class="player-title">${esc(p.title)}</span>` : ''}<span class="standing-name">${esc(name)}</span><span class="standing-points">${esc(p.score ?? '')}</span></button></li>`;
     })
     .join('');
-  $('standings-note').textContent = standings.length
-    ? ''
-    : state.tournament.type === 'swiss'
-      ? 'Standings on Lichess'
-      : 'No standings yet';
+  $('standings-note').textContent = standings.length ? '' : 'No standings yet';
 }
 function prettyVariant(variant) {
   return (
@@ -699,7 +691,7 @@ function mergeGame(game) {
 }
 function markUpdated() {
   const playing = [...state.games.values()].some(isPlaying);
-  const finished = tourFinished(state.info) && !playing;
+  const finished = isTournamentFinished(state.info) && !playing;
   const connected = playing && live.status === 'connected';
   setStatus(
     connected
@@ -715,7 +707,7 @@ function markUpdated() {
     connected,
   );
 }
-function scheduleUpdates(delay = 30000) {
+function scheduleUpdates(delay = updateIntervalMs) {
   clearTimeout(state.timer);
   if (state.tournament)
     state.timer = setTimeout(() => {
@@ -734,7 +726,7 @@ function handleError(error) {
     state.retryAt = Math.max(state.retryAt, Date.now() + Math.max(60, error.retryAfter || 60) * 1000);
     pairings.deferUntil(state.retryAt);
     scheduleUpdates(state.retryAt - Date.now() + 1000);
-  } else scheduleUpdates(30000);
+  } else scheduleUpdates();
 }
 async function loadTournament(value) {
   let tournament;
@@ -801,7 +793,7 @@ async function loadTournament(value) {
     if (controller.signal.aborted) return { ok: false };
     render();
     markUpdated();
-    scheduleUpdates(state.finishedToRefresh.size ? 1000 : 30000);
+    scheduleUpdates(state.finishedToRefresh.size ? 1000 : updateIntervalMs);
     return { ok: true, tournament: tournament.id, games: state.games.size };
   } catch (error) {
     if (controller.signal.aborted) return { ok: false };
@@ -821,19 +813,18 @@ async function loadTournament(value) {
 }
 function discoverPairings(signal, { full = false } = {}) {
   const tournament = state.tournament,
-    boundary = full ? 0 : state.newestCreatedAt;
+    newestKnownAt = full ? 0 : state.newestCreatedAt;
   return discoverTournamentGames(
     tournament,
     signal,
     game => {
       if (signal.aborted || state.tournament !== tournament) return false;
-      if (
+      const reachedKnownGames =
         tournament.type === 'tournament' &&
-        boundary &&
-        game.createdAt < boundary &&
-        state.games.has(game.id)
-      )
-        return false;
+        newestKnownAt &&
+        game.createdAt < newestKnownAt &&
+        state.games.has(game.id);
+      if (reachedKnownGames) return false;
       mergeGame(game);
     },
     {
@@ -844,6 +835,25 @@ function discoverPairings(signal, { full = false } = {}) {
     },
   );
 }
+function idsOfGamesThatMayHaveMissedResults(info, checkEveryGame) {
+  return [...state.games.values()]
+    .filter(isPlaying)
+    .filter(
+      game =>
+        checkEveryGame ||
+        isTournamentFinished(info) ||
+        !game.live ||
+        clockNow() - game.live.receivedAt >= updateIntervalMs,
+    )
+    .map(game => game.id);
+}
+function nextHistoryBatch(excludedIds) {
+  const excluded = new Set(excludedIds);
+  const openGameFirst = [...state.finishedToRefresh].sort(
+    (a, b) => Number(b === state.selected) - Number(a === state.selected),
+  );
+  return openGameFirst.filter(id => !excluded.has(id)).slice(0, historyBatchSize);
+}
 async function updateTournament() {
   if (state.busy || !state.tournament) return;
   if (Date.now() < state.retryAt) {
@@ -852,7 +862,8 @@ async function updateTournament() {
   }
   const refreshActive = state.refreshActiveGames;
   state.refreshActiveGames = false;
-  const requested = state.discoveryRequested && (refreshActive || Date.now() - state.lastDiscovery >= 5000);
+  const requested =
+    state.discoveryRequested && (refreshActive || Date.now() - state.lastDiscovery >= minDiscoveryGapMs);
   if (requested) state.discoveryRequested = false;
   state.busy = true;
   $('refresh-button').disabled = true;
@@ -861,21 +872,23 @@ async function updateTournament() {
   try {
     const previousInfo = state.info;
     let info = previousInfo;
-    // Announced Arena pairings display before slower full ranking exports.
-    let arenaDiscovered = false;
+    const discoveryDue = () =>
+      requested || Date.now() - state.lastDiscovery >= updateIntervalMs || state.games.size === 0;
+    const newGamesPossible = () => !isTournamentFinished(previousInfo) || requested || state.games.size === 0;
+    let discoveredBeforeSlowRankings = false;
     if (
       state.completeExport &&
       state.tournament.type === 'tournament' &&
-      (requested || Date.now() - state.lastDiscovery >= 30000 || state.games.size === 0) &&
-      (!tourFinished(previousInfo) || requested || state.games.size === 0)
+      discoveryDue() &&
+      newGamesPossible()
     ) {
       await discoverPairings(controller.signal);
       state.lastDiscovery = Date.now();
-      arenaDiscovered = true;
+      discoveredBeforeSlowRankings = true;
     }
     if (
       refreshActive ||
-      Date.now() - state.lastInfoUpdate >= 30000 ||
+      Date.now() - state.lastInfoUpdate >= updateIntervalMs ||
       state.lastDiscovery === 0 ||
       !state.completeExport
     ) {
@@ -891,43 +904,19 @@ async function updateTournament() {
       state.loading = false;
       state.lastDiscovery = Date.now();
     }
-    const discover =
-      !arenaDiscovered && (requested || Date.now() - state.lastDiscovery >= 30000 || state.games.size === 0);
-    if (discover && (!tourFinished(previousInfo) || requested || state.games.size === 0)) {
+    if (!discoveredBeforeSlowRankings && discoveryDue() && newGamesPossible()) {
       const swissChanged =
         info.round !== previousInfo.round ||
         info.nbOngoing !== previousInfo.nbOngoing ||
-        Date.now() - state.lastDiscovery >= 120000;
+        Date.now() - state.lastDiscovery >= swissFullCheckIntervalMs;
       if (state.tournament.type === 'tournament' || requested || swissChanged || state.games.size === 0) {
         await discoverPairings(controller.signal);
         state.lastDiscovery = Date.now();
       }
     }
-    // Re-subscribing cannot replay missed results. Catch up every ongoing game
-    // on reconnect, and periodically confirm games without recent live moves.
-    const recheckActive = refreshActive || Date.now() - state.lastActiveRefresh >= 30000;
-    const activeIds = recheckActive
-      ? [...state.games.values()]
-          .filter(
-            game =>
-              isPlaying(game) &&
-              (refreshActive ||
-                tourFinished(info) ||
-                !game.live ||
-                clockNow() - game.live.receivedAt >= 30000),
-          )
-          .map(game => game.id)
-      : [];
-    const activeSet = new Set(activeIds);
-    // Bound background history work so the next pairing check takes priority.
-    const pending = [...state.finishedToRefresh];
-    const historyIds = (
-      state.finishedToRefresh.has(state.selected)
-        ? [state.selected, ...pending.filter(id => id !== state.selected)]
-        : pending
-    )
-      .filter(id => !activeSet.has(id))
-      .slice(0, 32);
+    const recheckActive = refreshActive || Date.now() - state.lastActiveRefresh >= updateIntervalMs;
+    const activeIds = recheckActive ? idsOfGamesThatMayHaveMissedResults(info, refreshActive) : [];
+    const historyIds = nextHistoryBatch(activeIds);
     const historySet = new Set(historyIds);
     const ids = [...activeIds, ...historyIds];
     if (ids.length)
@@ -944,8 +933,8 @@ async function updateTournament() {
     showNotice('');
     markUpdated();
     if (state.finishedToRefresh.size) scheduleUpdates(1000);
-    else if (!tourFinished(info) || [...state.games.values()].some(isPlaying))
-      scheduleUpdates(Math.max(0, 30000 - (Date.now() - state.lastInfoUpdate)));
+    else if (!isTournamentFinished(info) || [...state.games.values()].some(isPlaying))
+      scheduleUpdates(Math.max(0, updateIntervalMs - (Date.now() - state.lastInfoUpdate)));
   } catch (error) {
     failed = true;
     state.loading = false;
@@ -973,7 +962,7 @@ function renderDialog() {
   $('dialog-title').textContent = `${white} – ${black}`;
   $('dialog-content').innerHTML =
     cardHtml(g, 0, true) +
-    `<p class="dialog-note">${isPlaying(g) ? 'Moves and clocks update live.' : 'Game finished.'}</p><a class="dialog-link" href="https://lichess.org/${esc(g.id)}" target="_blank" rel="noopener">View on Lichess</a>`;
+    `<a class="dialog-link" href="https://lichess.org/${esc(g.id)}" target="_blank" rel="noopener">View on Lichess</a>`;
 }
 document.addEventListener('click', event => {
   const flip = event.target.closest('[data-flip]');
@@ -1115,7 +1104,6 @@ async function initializeTournament() {
   if (authorization?.error && !authorization.intent) showNotice(authorization.error.message, true);
 }
 void initializeTournament();
-// Browsers without WebMCP keep the normal interface.
 if (document.modelContext) {
   const lifecycle = new AbortController();
   window.addEventListener('pagehide', () => lifecycle.abort(), { once: true });

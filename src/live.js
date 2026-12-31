@@ -1,7 +1,5 @@
-// The same position/clock messages used by Lichess's mini-game boards.
-// /api/socket permits third-party clients; /socket/v5 is restricted to Lichess.
 const domains = Array.from({length:6},(_,i)=>`socket${i}.lichess.org`);
-const gamesPerSocket = 16;
+const lichessWatchQueueSize = 16;
 
 export class LiveGames {
   constructor({onPosition,onFinish,onStatus,WebSocket=globalThis.WebSocket,timers=globalThis}) {
@@ -32,12 +30,11 @@ export class LiveGames {
       this.updateStatus();
       return;
     }
-    // Keep each ongoing game on its current socket as other games finish.
     const remaining=new Set(this.ids);
     const groups=this.peers.map(peer=>peer.ids.filter(id=>remaining.delete(id)));
     for(let i=0;i<groups.length;i++) {
       for(const id of remaining) {
-        if(groups[i].length===gamesPerSocket)break;
+        if(groups[i].length===lichessWatchQueueSize)break;
         groups[i].push(id);
         remaining.delete(id);
       }
@@ -45,8 +42,8 @@ export class LiveGames {
     }
     this.peers=this.peers.filter((peer,i)=>{if(groups[i].length)return true;peer.close();return false;});
     const pending=[...remaining];
-    for(let i=0;i<pending.length;i+=gamesPerSocket) {
-      const peer=new LivePeer(this,pending.slice(i,i+gamesPerSocket),this.peers.length);
+    for(let i=0;i<pending.length;i+=lichessWatchQueueSize) {
+      const peer=new LivePeer(this,pending.slice(i,i+lichessWatchQueueSize),this.peers.length);
       this.peers.push(peer);
       peer.connect();
     }
@@ -71,9 +68,8 @@ class LivePeer {
     if(ids.length===this.ids.length&&ids.every((id,i)=>id===this.ids[i]))return;
     this.ids=ids;
     if(this.connected){
-      // startWatching adds IDs to a 16-game queue. Removed games still occupy
-      // it, so reuse can silently evict games we still need to watch.
-      if(new Set([...this.subscribedIds,...ids]).size>gamesPerSocket){
+      const wouldEvictWatchedGames=new Set([...this.idsInLichessQueue,...ids]).size>lichessWatchQueueSize;
+      if(wouldEvictWatchedGames){
         this.disconnect();
         this.connect();
         this.owner.updateStatus();
@@ -82,7 +78,7 @@ class LivePeer {
   }
   subscribe() {
     this.socket.send(JSON.stringify({t:'startWatching',d:this.ids.join(' ')}));
-    this.ids.forEach(id=>this.subscribedIds.add(id));
+    this.ids.forEach(id=>this.idsInLichessQueue.add(id));
   }
   connect() {
     if(this.stopped)return;
@@ -93,7 +89,7 @@ class LivePeer {
         this.clearTimers();
         this.connected=true;
         this.failures=0;
-        this.subscribedIds=new Set();
+        this.idsInLichessQueue=new Set();
         this.subscribe();
         this.ping();
         this.owner.updateStatus();
